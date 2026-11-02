@@ -11,6 +11,7 @@ so every skill is called as `/clementbresson:<skill>`.
 | [`/clementbresson:ddd-map`](#ddd-map) | Maps a codebase's domain (DDD) as an interactive page |
 | [`/clementbresson:backlog`](#backlog) | Keeps a repo-local backlog in `docs/todos/` |
 | [`/clementbresson:orca-new-task`](#orca-new-task) | Starts a task: a supervised Orca worker does it and reports back |
+| [`/clementbresson:orca-finish-task`](#orca-finish-task) | Finishes a task: squash, land, push, update local, delete the worktree, clean up |
 
 ## Install
 
@@ -286,7 +287,8 @@ investigates, plans, reviews and relays, and never does the work itself.
    worktree is revealed in the Orca app, as if you had created it there.
 4. **Reports while you keep talking.** The orchestrator waits in the background,
    answers the worker's questions, checks its report and relays the outcome with
-   its evidence. You land the work.
+   its evidence. You land the work, for example with
+   [`orca-finish-task`](#orca-finish-task).
 
 ### Requirements
 
@@ -305,6 +307,79 @@ Tests, using a stub `orca` and temporary git repos:
 
 ```bash
 bash plugins/clementbresson/skills/orca-new-task/tests/start-task.test.sh
+```
+
+---
+
+## orca-finish-task
+
+Finishes an Orca worktree in one step, when you decide the work is ready.
+
+1. **A commit message and a plan.** You run the command, from the orchestrator or from
+   the worktree's own session. The agent writes the commit message and opens a tab in
+   the main checkout, showing the commits, loose work, full message and everything
+   that will happen.
+2. **Your `y`.** Nothing changes before you answer in that tab.
+3. **Squash and land.** Everything in the worktree, committed or not, becomes one
+   commit on top of the branch the main checkout has out. History stays linear. It is
+   pushed to `origin`, then the local branch is updated, so local never lags behind.
+4. **Clean.** Orca runs the repo's archive hook, then closes the worktree's terminals
+   and deletes the worktree and its branch.
+
+Only you can land. The skill can't be started by a model, and the script refuses a
+Claude Code session or a caller without a terminal, and never runs without your
+answer. These stop an agent by accident or by misjudgment, not one set on bypassing them.
+
+Every stop says what stands, and running the same command again picks up from there:
+
+| Stop | What stands |
+|---|---|
+| A commit hook fails | Nothing landed. The commits are restored and all the work is staged |
+| A rebase conflict | Nothing landed. The work is one commit on the branch, ready for `git rebase` |
+| The push is rejected | Nothing landed, and local is untouched |
+| The archive hook fails | The work has landed. The worktree is kept until the hook passes or you waive it |
+
+It refuses before changing anything when the main checkout has uncommitted changes,
+when local and `origin` have diverged, while a supervised worker is still active in the
+worktree, or from a terminal inside the worktree. It also refuses work it can't land
+safely: unresolved conflicts, a nested git repo, skip-worktree files, a locked worktree or
+initialised submodules. If the worktree changes after the plan is shown, it stops and asks
+for a new run. It never force-pushes. A branch already pushed to `origin` stays there, and
+the plan gives the command to delete it.
+
+### Repo cleanup
+
+This is Orca's own archive hook, in `orca.yaml` at the repo root, so stopping
+containers, wiping databases and the like live in the repo:
+
+```yaml
+scripts:
+  archive: ./scripts/my-cleanup "$ORCA_WORKTREE_PATH"
+```
+
+It runs under `bash` in the worktree, before anything is deleted, with
+`ORCA_WORKTREE_PATH`, `ORCA_ROOT_PATH` (the main checkout) and `ORCA_WORKSPACE_NAME` set.
+It has a 2-minute limit, and a failure blocks the removal, so it must succeed when there
+is nothing to clean.
+
+### Requirements
+
+- [Orca](https://github.com/stablyai/orca) running, with its `orca` CLI on `PATH`, and a
+  worktree Orca manages
+- `bash`, git, and an `origin` that accepts direct pushes to the target. For a repo
+  that lands through pull requests, use its own flow
+
+### Usage
+
+```
+/clementbresson:orca-finish-task
+/clementbresson:orca-finish-task fix-flaky-login
+```
+
+Tests, using a stub `orca`, temporary git repos and a real pseudo-terminal, which need `python3`:
+
+```bash
+bash plugins/clementbresson/skills/orca-finish-task/tests/finish-task.test.sh
 ```
 
 ---

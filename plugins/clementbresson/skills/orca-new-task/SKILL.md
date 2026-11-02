@@ -119,8 +119,8 @@ Check the `worker_done` against the expected dispatch and read the file in `payl
 - the outcome, and the evidence behind it
 - files changed, and what was verified and how
 - anything beyond the brief, what was not tested, and risks
-- the repo's own landing step, if its docs name one. Don't assume a mechanism: a merge script in one repo, a PR in
-  another. The user lands the work, not you and not the worker.
+- how to land it: the repo's own landing step if its docs name one, since that can be a merge script in one repo and a PR
+  in another, and otherwise `/clementbresson:orca-finish-task`. The user lands the work, not you and not the worker.
 
 Then settle the worker, before acknowledging the delivery:
 
