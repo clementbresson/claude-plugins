@@ -27,7 +27,8 @@ landing some other way.
 
 The commit holds everything the worktree has, committed or not, so describe all of it. Read the diff, the commits above and
 the worker's report if you have one, and match the style of `git log` on the target: subject, and a body when the why needs
-one. Write it to a file from `mktemp`, outside the repo.
+one. Write it to a new file outside the repo, such as in your scratchpad, with your file-writing tool. Never write it
+through a shell command: hooks that scan commands would read the message as one.
 
 Before opening the tab, tell the user about anything that shouldn't be in the commit: secrets, stray files, debug output, or
 a `WARNING` line from `show`. Don't remove anything yourself.
