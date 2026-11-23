@@ -6,7 +6,7 @@ so every skill is called as `/clementbresson:<skill>`.
 | Skill | What it does |
 |---|---|
 | [`/clementbresson:pr-review`](#pr-review) | Turns a pull request into a logical reading order |
-| [`/clementbresson:branch-tour`](#branch-tour) | Walks through a finished branch as an interactive page |
+| [`/clementbresson:branch-tour`](#branch-tour) | Teaches a finished branch top-down: big picture, map, then every diff |
 | [`/clementbresson:demo-video`](#demo-video) | Records a captioned demo video of a local web app |
 | [`/clementbresson:ddd-map`](#ddd-map) | Maps a codebase's domain (DDD) as an interactive page |
 | [`/clementbresson:backlog`](#backlog) | Keeps a repo-local backlog in `docs/todos/` |
@@ -97,26 +97,31 @@ Or call the skill directly. With no number it uses the PR of the current branch:
 ## branch-tour
 
 Call it when the work on a branch is done. It builds a private claude.ai
-artifact that walks through **every** change on the branch the way a colleague
-would walk you through the PR:
+artifact that teaches **every** change on the branch to someone who has never
+opened the repo, top-down, over three levels:
 
-1. **Reading order.** Files are grouped into steps that each do one thing,
-   foundations first (types, domain, use cases, wiring, UI), then side changes
-   unrelated to the main story, then chores such as lockfiles.
-2. **Explained.** A summary of the whole branch, a description per step, an
-   optional note per file, and margin notes on the few regions that are hard
-   to read.
-3. **Interactive.** Every file shows its full diff with a *Seen* checkbox.
+1. **The big picture.** What the branch adds, why it was needed, what changes
+   for users, API clients, developers or operations once it is merged, the
+   words to know, how it works (with sequence, flow, state, class or ER
+   diagrams where a picture helps), and why it is built this way.
+2. **Where it lives.** A map of the parts of the codebase the branch touches
+   and the parts around them, coloured new, changed, unchanged or outside the
+   repo from git. Each part says what it is, what uses it, and which steps
+   change it. Click a part on the map to drill in, or show only its steps.
+3. **Step by step.** Files grouped into steps in reading order, foundations
+   first, then side changes, then chores such as lockfiles. Each step says
+   what that part of the code is before saying what changes; each file says
+   what it is and who uses it, above its full diff with a *Seen* checkbox.
    Seen files collapse, a progress bar tracks the rest, and `j` / `k` / `s`
-   move through the tour from the keyboard. While you scroll, the current
-   step's number, title and first line stay pinned under the bar. As on GitHub, *Hide whitespace*
+   move through the tour from the keyboard. As on GitHub, *Hide whitespace*
    drops indentation-only changes, and the arrows between hunks show the
    unchanged lines around them.
 
 The page is always the same template. The diff comes straight from git (merge
 base to working tree, so uncommitted and untracked files are included), and
-the build refuses a tour that leaves out or repeats a changed file. Claude only
-writes the order and the explanations.
+the build refuses a tour that leaves out or repeats a changed file, or leaves a
+file of the story off the map. Claude only writes the explanations, the map
+and the order.
 
 Re-running on the same branch updates the same artifact. Seen marks carry over
 for files whose diff has not changed since.

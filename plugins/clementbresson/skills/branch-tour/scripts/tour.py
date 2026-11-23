@@ -6,8 +6,10 @@
   tour.py remember URL                                    store the artifact URL for this branch
 
 The diff always comes from git, never from the model. The model's tour JSON
-only orders, groups and explains; `build` refuses it unless every changed
-file appears exactly once.
+orders, groups and explains, top-down: the overview, a map of the parts of the
+codebase the branch touches, then the steps and their files. `build` refuses
+it unless every changed file appears exactly once and every file of the story
+sits on the map.
 """
 
 import argparse
@@ -22,6 +24,12 @@ from pathlib import Path
 
 TEMPLATE = Path(__file__).resolve().parent.parent / "template" / "tour.html"
 ROLES = ("main", "side", "chore")
+AUDIENCES = ("user", "api", "developer", "ops")
+DIAGRAM_TYPES = ("flowchart", "graph", "sequenceDiagram", "classDiagram", "stateDiagram",
+                 "stateDiagram-v2", "erDiagram")
+PART_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+# Diagram statements that attach links or callbacks; the page adds its own links.
+DIAGRAM_LINK_RE = re.compile(r"^(click|link|callback)\s")
 MAX_LINES = 3000          # diff lines kept per file
 NOISE_MAX_LINES = 300     # diff lines kept for lockfiles and generated files
 COLLAPSE_OVER = 400       # changed lines above which a diff starts collapsed
@@ -249,6 +257,8 @@ def collect(base_arg):
         "branch": branch,
         "base": base,
         "mergeBase": merge_base[:10],
+        "_mergeBaseFull": merge_base,
+        "_root": root,
         "head": git("rev-parse", "--short", "HEAD").strip(),
         "repo": root.name,
         "commits": commits,
@@ -272,26 +282,44 @@ def load_store():
 
 # ---------------------------------------------------------------- validate
 
-def validate(tour, files):
+def text(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def integer(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def validate(tour, data):
+    files = data["files"]
     errors = []
     by_path = {f["path"]: f for f in files}
-    if tour.get("version") != 1:
-        errors.append('"version" must be 1.')
-    for key in ("title", "summary"):
-        if not isinstance(tour.get(key), str) or not tour[key].strip():
+    if tour.get("version") != 2:
+        errors.append('"version" must be 2.')
+    for key in ("title", "summary", "why", "how"):
+        if not text(tour.get(key)):
             errors.append(f'"{key}" must be a non-empty string.')
     groups = tour.get("groups")
     if not isinstance(groups, list) or not groups:
         return errors + ['"groups" must be a non-empty list.']
 
+    errors += validate_visible(tour.get("visible"), len(groups))
+    errors += validate_diagrams("overview", tour.get("diagrams"))
+    errors += validate_items("glossary", tour.get("glossary"), ("term", "meaning"))
+    errors += validate_items("decisions", tour.get("decisions"), ("choice", "why"))
+
     seen = {}
+    story = []  # files of main and side groups, which must sit on the map
     for gi, group in enumerate(groups, 1):
         where = f"group {gi} ({group.get('title', '?')!r})"
-        for key in ("title", "description"):
-            if not isinstance(group.get(key), str) or not group[key].strip():
-                errors.append(f'{where}: "{key}" must be a non-empty string.')
-        if group.get("role", "main") not in ROLES:
+        role = group.get("role", "main")
+        if role not in ROLES:
             errors.append(f'{where}: "role" must be one of {", ".join(ROLES)}.')
+        required = ("title", "description") if role == "chore" else ("title", "context", "description")
+        for key in required:
+            if not text(group.get(key)):
+                errors.append(f'{where}: "{key}" must be a non-empty string.')
+        errors += validate_diagrams(where, group.get("diagrams"))
         entries = group.get("files")
         if not isinstance(entries, list) or not entries:
             errors.append(f'{where}: "files" must be a non-empty list.')
@@ -304,11 +332,142 @@ def validate(tour, files):
             if path in seen:
                 errors.append(f"{where}: {path!r} is already in group {seen[path]}.")
             seen[path] = gi
+            if role != "chore":
+                story.append(by_path[path])
+                if not text(entry.get("about")):
+                    errors.append(f'{where}: {path}: "about" must say what this file is for.')
+            used_by = entry.get("usedBy", [])
+            if not isinstance(used_by, list) or not all(text(u) for u in used_by):
+                errors.append(f'{where}: {path}: "usedBy" must be a list of non-empty strings.')
             errors += validate_focus(where, entry, by_path[path])
 
     missing = [p for p in by_path if p not in seen]
     if missing:
         errors.append("Changed files missing from the tour:\n  " + "\n  ".join(missing))
+    errors += validate_map(tour.get("map"), story, data)
+    return errors
+
+
+def validate_visible(visible, group_count):
+    if not isinstance(visible, list) or not visible:
+        return ['"visible" must be a non-empty list: what changes for whom once this is merged.']
+    errors = []
+    for i, item in enumerate(visible, 1):
+        label = f"visible {i}"
+        if not isinstance(item, dict):
+            errors.append(f"{label}: must be an object.")
+            continue
+        if item.get("who") not in AUDIENCES:
+            errors.append(f'{label}: "who" must be one of {", ".join(AUDIENCES)}.')
+        if not text(item.get("change")):
+            errors.append(f'{label}: "change" must be a non-empty string.')
+        steps = item.get("steps", [])
+        if not isinstance(steps, list) or not all(integer(n) and 1 <= n <= group_count for n in steps):
+            errors.append(f'{label}: "steps" must list group numbers from 1 to {group_count}.')
+    return errors
+
+
+def validate_items(name, items, keys):
+    if items is None:
+        return []
+    if not isinstance(items, list):
+        return [f'"{name}" must be a list.']
+    return [f'{name} {i}: "{key}" must be a non-empty string.'
+            for i, item in enumerate(items, 1) for key in keys
+            if not isinstance(item, dict) or not text(item.get(key))]
+
+
+def validate_diagrams(where, diagrams):
+    if diagrams is None:
+        return []
+    if not isinstance(diagrams, list):
+        return [f'{where}: "diagrams" must be a list.']
+    errors = []
+    for i, d in enumerate(diagrams, 1):
+        label = f"{where}: diagram {i}"
+        if not isinstance(d, dict) or not text(d.get("title")) or not text(d.get("mermaid")):
+            errors.append(f'{label}: "title" and "mermaid" must be non-empty strings.')
+            continue
+        lines = [l.strip() for l in d["mermaid"].splitlines() if l.strip() and not l.strip().startswith("%%")]
+        kind = lines[0].split()[0] if lines else ""
+        if kind not in DIAGRAM_TYPES:
+            errors.append(f"{label}: starts with {kind!r}; use one of {', '.join(DIAGRAM_TYPES)}.")
+        statements = [part.strip() for l in lines for part in l.split(";")]
+        if any(DIAGRAM_LINK_RE.match(st) for st in statements) or "%%{" in d["mermaid"]:
+            errors.append(f"{label}: drop click, link and callback statements and %%{{init}}%% directives; "
+                          "the page sets colours and links itself.")
+    return errors
+
+
+def covers(paths, file):
+    names = {file["path"], file["oldPath"]} - {None}
+    return any(n == p.rstrip("/") or n.startswith(p.rstrip("/") + "/") for p in paths for n in names)
+
+
+def existed_at_base(data, path):
+    return subprocess.run(["git", "cat-file", "-e", f"{data['_mergeBaseFull']}:{path.rstrip('/')}"],
+                          capture_output=True).returncode == 0
+
+
+def known_now(path):
+    """Whether git sees the path in the working tree: tracked, or untracked and not ignored."""
+    return bool(git("ls-files", "--cached", "--others", "--exclude-standard", "--",
+                    ":(top,literal)" + path.rstrip("/")).strip())
+
+
+def repo_relative(path):
+    parts = path.rstrip("/").split("/")
+    return not path.startswith("/") and "\\" not in path and all(p not in ("", ".", "..") for p in parts)
+
+
+def validate_map(m, story, data):
+    if not isinstance(m, dict) or not isinstance(m.get("areas"), list) or not m["areas"]:
+        return ['"map" must hold a non-empty "areas" list: the parts of the codebase this branch lives in.']
+    errors, ids, all_paths = [], set(), []
+    for ai, area in enumerate(m["areas"], 1):
+        where = f"map area {ai} ({area.get('name', '?')!r})" if isinstance(area, dict) else f"map area {ai}"
+        if not isinstance(area, dict) or not text(area.get("name")) or not text(area.get("about")):
+            errors.append(f'{where}: "name" and "about" must be non-empty strings.')
+            continue
+        parts = area.get("parts")
+        if not isinstance(parts, list) or not parts:
+            errors.append(f'{where}: "parts" must be a non-empty list.')
+            continue
+        for part in parts:
+            pid = part.get("id") if isinstance(part, dict) else None
+            label = f"{where}: part {pid!r}"
+            if not isinstance(pid, str) or not PART_ID_RE.match(pid):
+                errors.append(f'{label}: "id" must be lowercase letters, digits and hyphens.')
+                continue
+            if pid in ids:
+                errors.append(f"{label}: id is used twice.")
+            ids.add(pid)
+            for key in ("name", "about"):
+                if not text(part.get(key)):
+                    errors.append(f'{label}: "{key}" must be a non-empty string.')
+            paths = part.get("paths", [])
+            if not isinstance(paths, list) or not all(text(p) for p in paths):
+                errors.append(f'{label}: "paths" must be a list of repo paths.')
+                continue
+            for p in paths:
+                if not repo_relative(p):
+                    errors.append(f'{label}: path {p!r} must be relative to the repo root, like "src/billing/".')
+                elif not existed_at_base(data, p) and not known_now(p):
+                    errors.append(f"{label}: path {p!r} is in git neither at the merge base nor in the working tree.")
+            all_paths += paths
+    links = m.get("links") or []
+    if not isinstance(links, list):
+        errors.append('"map.links" must be a list.')
+        links = []
+    for li, link in enumerate(links, 1):
+        if not isinstance(link, dict) or link.get("from") not in ids or link.get("to") not in ids:
+            errors.append(f'map link {li}: "from" and "to" must be part ids.')
+        elif link["from"] == link["to"]:
+            errors.append(f"map link {li}: links a part to itself.")
+    off_map = [f["path"] for f in story if not covers(all_paths, f)]
+    if off_map and ids:
+        errors.append("Files of main and side groups that no map part covers (add them to a part's paths):\n  "
+                      + "\n  ".join(off_map))
     return errors
 
 
@@ -321,7 +480,7 @@ def validate_focus(where, entry, file):
         if side not in ("new", "old"):
             errors.append(f'{label}: "side" must be "new" or "old".')
             continue
-        if not isinstance(start, int) or not isinstance(end, int) or end < start:
+        if not integer(start) or not integer(end) or end < start:
             errors.append(f'{label}: "start"/"end" must be integers with end >= start.')
             continue
         if not isinstance(focus.get("note"), str) or not focus["note"].strip():
@@ -343,6 +502,79 @@ def ranges(numbers):
             out.append(f"{start}-{n}" if n != start else str(n))
             start = None
     return ", ".join(out) or "none"
+
+
+def clean(value):
+    return value.strip() if isinstance(value, str) else ""
+
+
+def diagrams(items):
+    return [{"title": clean(d["title"]), "mermaid": d["mermaid"].strip(), "caption": clean(d.get("caption"))}
+            for d in items or []]
+
+
+def part_status(part, files, data):
+    """external: outside the repo. new: none of its paths existed at the merge base.
+    changed: the branch changes files in it. context: shown only to place the change."""
+    if not part["paths"]:
+        return "external"
+    if not any(existed_at_base(data, p) for p in part["paths"]):
+        return "new"
+    return "changed" if files else "context"
+
+
+def build_page(tour, data):
+    by_path = {f["path"]: f for f in data["files"]}
+    groups = [{
+        "title": clean(g["title"]),
+        "role": g.get("role", "main"),
+        "context": clean(g.get("context")),
+        "description": clean(g["description"]),
+        "diagrams": diagrams(g.get("diagrams")),
+        "files": [{**by_path[e["path"]],
+                   "about": clean(e.get("about")),
+                   "usedBy": [clean(u) for u in e.get("usedBy") or []],
+                   "note": clean(e.get("note")),
+                   "focus": e.get("focus") or []} for e in g["files"]],
+    } for g in tour["groups"]]
+
+    areas = []
+    for area in tour["map"]["areas"]:
+        parts = []
+        for part in area["parts"]:
+            paths = [p.strip() for p in part.get("paths") or []]
+            hits = [(gi, f) for gi, g in enumerate(groups, 1) for f in g["files"] if covers(paths, f)]
+            parts.append({
+                "id": part["id"],
+                "name": clean(part["name"]),
+                "about": clean(part["about"]),
+                "paths": paths,
+                "status": part_status({"paths": paths}, hits, data),
+                "files": [f["key"] for _, f in hits],
+                "steps": sorted({gi for gi, _ in hits}),
+            })
+        areas.append({"name": clean(area["name"]), "about": clean(area["about"]), "parts": parts})
+    for gi, g in enumerate(groups, 1):
+        g["parts"] = [p["id"] for a in areas for p in a["parts"] if gi in p["steps"]]
+
+    return {
+        **{k: v for k, v in data.items() if k != "files" and not k.startswith("_")},
+        "title": clean(tour["title"]),
+        "summary": clean(tour["summary"]),
+        "why": clean(tour["why"]),
+        "how": clean(tour["how"]),
+        "visible": [{"who": v["who"], "change": clean(v["change"]), "steps": v.get("steps") or []}
+                    for v in tour["visible"]],
+        "diagrams": diagrams(tour.get("diagrams")),
+        "glossary": [{"term": clean(x["term"]), "meaning": clean(x["meaning"]), "path": clean(x.get("path"))}
+                     for x in tour.get("glossary") or []],
+        "decisions": [{"choice": clean(x["choice"]), "why": clean(x["why"]), "instead": clean(x.get("instead"))}
+                      for x in tour.get("decisions") or []],
+        "map": {"areas": areas,
+                "links": [{"from": l["from"], "to": l["to"], "label": clean(l.get("label"))}
+                          for l in tour["map"].get("links") or []]},
+        "groups": groups,
+    }
 
 
 # ---------------------------------------------------------------- commands
@@ -369,25 +601,12 @@ def cmd_build(args):
         tour = json.loads(Path(args.tour).read_text())
     except (OSError, ValueError) as e:
         raise TourError(f"Cannot read {args.tour}: {e}")
-    errors = validate(tour, data["files"])
+    errors = validate(tour, data)
     if errors:
         print("Tour rejected:\n- " + "\n- ".join(errors), file=sys.stderr)
         sys.exit(1)
 
-    by_path = {f["path"]: f for f in data["files"]}
-    page = {
-        **{k: v for k, v in data.items() if k != "files"},
-        "title": tour["title"].strip(),
-        "summary": tour["summary"].strip(),
-        "groups": [{
-            "title": g["title"].strip(),
-            "role": g.get("role", "main"),
-            "description": g["description"].strip(),
-            "files": [{**by_path[e["path"]],
-                       "note": (e.get("note") or "").strip(),
-                       "focus": e.get("focus") or []} for e in g["files"]],
-        } for g in tour["groups"]],
-    }
+    page = build_page(tour, data)
     payload = json.dumps(page, ensure_ascii=False, separators=(",", ":"))
     payload = payload.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
     out = TEMPLATE.read_text()

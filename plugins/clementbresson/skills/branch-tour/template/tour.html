@@ -5,8 +5,10 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;600&display=swap">
 <style>
 /* Layout: slim sticky progress bar; reading-order rail on the left, the tour on the right
-   (one column under 960px). Groups are numbered because the number is the reading order.
-   Margin notes on tricky lines read like a reviewer's highlighter on a printout. */
+   (one column under 960px). The tour zooms in over three levels: the big picture, a map of
+   where the change lives, then the numbered steps with their diffs. Groups are numbered
+   because the number is the reading order. Margin notes on tricky lines read like a
+   reviewer's highlighter on a printout. */
 :root {
   --bg: #f4f6f9;
   --surface: #ffffff;
@@ -144,6 +146,8 @@ code { font-family: var(--font-mono); font-size: .86em; background: var(--sunken
 .rail { font-size: 13px; min-width: 0; }
 .rail h2 { font: 600 11px/1 var(--font-body); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 0 0 12px; }
 .rail ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+.rail .rail-levels { gap: 8px; }
+.rail h2.rail-steps { margin-top: 22px; }
 .rail-group > a { display: flex; gap: 8px; align-items: baseline; text-decoration: none; color: var(--fg); font-weight: 600; }
 .rail-num { font-family: var(--font-display); color: var(--muted); font-variant-numeric: tabular-nums; min-width: 1.4em; }
 .rail-group.done > a .rail-num { color: var(--seen); }
@@ -176,10 +180,83 @@ details.commits summary { cursor: pointer; font-size: 13px; color: var(--muted);
 details.commits ol { margin: 8px 0 0; padding-left: 0; list-style: none; font-size: 13px; display: grid; gap: 3px; }
 details.commits code { margin-right: 8px; }
 
+/* ---------- levels ---------- */
+.level { margin-bottom: 64px; scroll-margin-top: calc(var(--head-h) + 24px); }
+.level-head { display: flex; align-items: baseline; gap: 4px 12px; flex-wrap: wrap; margin-bottom: 20px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.level-tag { font: 600 11px/1 var(--font-body); letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+.level-title { font: 700 26px/1.2 var(--font-display); margin: 0; }
+.level-lead { flex-basis: 100%; margin: 4px 0 0; color: var(--muted); font-size: 14px; max-width: 76ch; }
+.panels { display: grid; gap: 16px; margin-bottom: 16px; }
+@media (min-width: 900px) { .panels.two { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; min-width: 0; }
+.panel > h3 { font: 700 17px/1.3 var(--font-display); margin: 0 0 10px; }
+.visible { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.visible li { display: grid; grid-template-columns: 7.5em minmax(0, 1fr); gap: 10px; align-items: baseline; }
+.who { font: 600 11px/1.3 var(--font-body); letter-spacing: .04em; text-transform: uppercase; padding: 3px 7px; border-radius: 5px; text-align: center; }
+.who-user { background: var(--add-bg); color: var(--add-ink); }
+.who-api { background: var(--accent-soft); color: var(--accent); }
+.who-developer { background: var(--side-soft); color: var(--side); }
+.who-ops { background: var(--marker-soft); color: var(--marker-ink); }
+.step-links { font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+a.step-link { color: var(--accent); text-decoration: none; }
+a.step-link:hover { text-decoration: underline; }
+.glossary { display: grid; gap: 10px 24px; margin: 0; }
+@media (min-width: 900px) { .glossary { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+.glossary dt { font-weight: 600; }
+.glossary dd { margin: 0; color: var(--muted); font-size: 14px; }
+.decisions { display: grid; gap: 14px; }
+.decision { border-left: 3px solid var(--accent); padding: 2px 0 2px 14px; display: grid; gap: 3px; }
+.decision .choice { font-weight: 600; }
+.decision .instead { color: var(--muted); font-size: 14px; }
+.diagram { margin: 16px 0 0; display: grid; gap: 6px; }
+.diagram-title { font-weight: 600; font-size: 14px; }
+.diagram-view { overflow-x: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 14px; }
+.diagram figcaption { font-size: 13px; color: var(--muted); }
+.diagram-error { font-size: 13px; color: var(--del-ink); margin-bottom: 8px; }
+.diagram-view pre { margin: 0; font: 12px/1.5 var(--font-mono); white-space: pre-wrap; color: var(--muted); }
+
+/* ---------- map ---------- */
+.legend { display: flex; gap: 6px 16px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); margin-top: 10px; }
+.legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; border: 2px solid var(--st); background: var(--st-bg); vertical-align: -2px; margin-right: 6px; }
+.st-new { --st: var(--add-ink); --st-bg: var(--add-bg); }
+.st-changed { --st: var(--accent); --st-bg: var(--accent-soft); }
+.st-context { --st: var(--line); --st-bg: var(--surface); }
+.st-external { --st: var(--chore); --st-bg: var(--sunken); }
+.legend i.st-external { border-style: dashed; }
+.areas { display: grid; gap: 26px; margin-top: 24px; }
+.area > h3 { font: 700 17px/1.3 var(--font-display); margin: 0; }
+.area-about { color: var(--muted); font-size: 14px; margin: 2px 0 12px; max-width: 76ch; }
+.parts { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); }
+.part { background: var(--surface); border: 1px solid var(--line); border-left: 4px solid var(--st); border-radius: var(--radius); padding: 12px 14px; display: grid; gap: 8px; align-content: start; min-width: 0; scroll-margin-top: calc(var(--head-h) + 40px); }
+.part.st-external { border-left-style: dashed; }
+.part.flash { animation: flash 1.6s ease-out; }
+@keyframes flash { from { box-shadow: 0 0 0 4px var(--marker); } to { box-shadow: 0 0 0 4px transparent; } }
+.part-head { display: flex; gap: 8px; align-items: baseline; justify-content: space-between; flex-wrap: wrap; }
+.part-name { font-weight: 600; }
+.badge { font: 600 10.5px/1.3 var(--font-body); letter-spacing: .05em; text-transform: uppercase; color: var(--st); white-space: nowrap; }
+.part.st-context .badge { color: var(--muted); }
+.part-about { font-size: 14px; }
+.part-meta { font-size: 13px; color: var(--muted); display: grid; gap: 5px; }
+.part-meta code { font-size: 12px; overflow-wrap: anywhere; }
+.part .tool { justify-self: start; }
+.k { font: 600 10.5px/1.3 var(--font-body); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin-right: 6px; }
+.chip { display: inline-block; margin: 2px 5px 2px 0; font-size: 12.5px; line-height: 1.5; border: 1px solid var(--line); border-radius: 11px; padding: 0 9px; color: var(--fg); background: var(--surface); text-decoration: none; max-width: 100%; overflow-wrap: anywhere; }
+a.chip:hover { border-color: var(--accent); color: var(--accent); }
+.chip code { background: none; padding: 0; }
+.chip.path { font: 12px/1.6 var(--font-mono); }
+.filter-banner { display: flex; gap: 10px 14px; align-items: center; flex-wrap: wrap; background: var(--accent-soft); border: 1px solid var(--accent); border-radius: var(--radius); padding: 10px 14px; margin-bottom: 28px; font-size: 14px; }
+.group.filtered-out { display: none; }
+.rail-group.filtered-out { opacity: .4; }
+
 /* ---------- groups ---------- */
 .group { margin-bottom: 56px; scroll-margin-top: calc(var(--head-h) + 24px); }
-.group-head { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 16px; margin-bottom: 18px; max-width: 80ch; }
-.group-num { font: 700 44px/1 var(--font-display); color: var(--line); grid-row: span 3; font-variant-numeric: tabular-nums; min-width: 1.2ch; }
+.group-head { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 16px; margin-bottom: 18px; }
+.group-text { display: grid; gap: 10px; min-width: 0; max-width: 80ch; }
+.group-text > .diagram { max-width: none; }
+.group-where { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; font-size: 12.5px; }
+.group-context { background: var(--sunken); border-radius: 8px; padding: 10px 14px; }
+.step-label { display: block; font: 600 10.5px/1.3 var(--font-body); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin-bottom: 4px; }
+.group-num { font: 700 44px/1 var(--font-display); color: var(--line); font-variant-numeric: tabular-nums; min-width: 1.2ch; }
 .group.done .group-num { color: var(--seen); }
 .group-title { font: 700 22px/1.25 var(--font-display); margin: 0; text-wrap: balance; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .role { font: 600 11px/1 var(--font-body); letter-spacing: .05em; text-transform: uppercase; padding: 4px 8px; border-radius: 999px; }
@@ -197,7 +274,10 @@ details.commits code { margin-right: 8px; }
   padding: 9px 12px; background: var(--surface); border-bottom: 1px solid var(--line);
   border-radius: var(--radius) var(--radius) 0 0;
 }
-.file.closed .file-head { border-bottom-color: transparent; border-radius: var(--radius); }
+.file.closed:not(.has-intro) .file-head, .file.closed.seen .file-head { border-bottom-color: transparent; border-radius: var(--radius); }
+.file-intro { padding: 9px 14px 10px 46px; border-bottom: 1px solid var(--line); font-size: 13.5px; display: grid; gap: 5px; }
+.file.closed .file-intro { border-bottom: 0; }
+.file.closed.seen .file-intro { display: none; }
 .toggle { border: 0; background: none; cursor: pointer; padding: 2px 4px; color: var(--muted); display: flex; }
 .toggle svg { transition: transform .15s ease; }
 .file.closed .toggle svg { transform: rotate(-90deg); }
@@ -234,7 +314,6 @@ details.commits code { margin-right: 8px; }
 .file.seen .seen-btn { background: var(--add-bg); border-color: var(--seen); color: var(--seen); }
 .file.seen .seen-btn .box { background: var(--seen); border-color: var(--seen); }
 .file.seen .seen-btn .box svg { opacity: 1; }
-.file-note { flex-basis: 100%; font-size: 13.5px; color: var(--muted); padding-left: 34px; }
 .file-body { overflow-x: auto; border-radius: 0 0 var(--radius) var(--radius); }
 .file.closed .file-body { display: none; }
 .empty { padding: 14px 16px; color: var(--muted); font-size: 13.5px; }
@@ -269,7 +348,7 @@ table.diff { border-collapse: collapse; width: 100%; font: 12.5px/1.55 var(--fon
   font: 14px/1.55 var(--font-body); background: var(--marker-soft); color: var(--fg);
   border-left: 4px solid var(--marker); padding: 10px 16px; max-width: 100%;
 }
-.margin-note .label { display: block; font-size: 11.5px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--marker-ink); margin-bottom: 2px; }
+.margin-note .note-label { display: block; font-size: 11.5px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--marker-ink); margin-bottom: 2px; }
 .hljs-keyword, .hljs-built_in, .hljs-literal, .hljs-selector-tag, .hljs-meta .hljs-keyword { color: var(--tok-kw); }
 .hljs-string, .hljs-regexp, .hljs-template-tag, .hljs-attr + .hljs-string, .hljs-addition { color: var(--tok-str); }
 .hljs-number, .hljs-symbol, .hljs-variable.constant_ { color: var(--tok-num); }
@@ -309,6 +388,11 @@ body.all-seen .done-banner { display: block; }
 <div class="page">
   <nav class="rail" aria-label="Reading order">
     <h2>Reading order</h2>
+    <ol class="rail-levels">
+      <li class="rail-group"><a href="#overview"><span class="rail-num">·</span><span>The big picture</span></a></li>
+      <li class="rail-group"><a href="#where"><span class="rail-num">·</span><span>Where it lives</span></a></li>
+    </ol>
+    <h2 class="rail-steps">Step by step</h2>
     <ol id="rail"></ol>
     <div class="sync" id="sync">Seen marks are kept in this browser.</div>
     <div class="keys">
@@ -322,14 +406,22 @@ body.all-seen .done-banner { display: block; }
   </nav>
   <main id="main" style="min-width:0">
     <section class="intro" id="intro"></section>
-    <div class="done-banner" id="done-banner"></div>
-    <div id="groups"></div>
+    <section class="level" id="overview"></section>
+    <section class="level" id="where"></section>
+    <section class="level" id="walkthrough">
+      <div class="level-head"><span class="level-tag">Level 3</span><h2 class="level-title">Step by step</h2>
+        <p class="level-lead">Every changed file, in reading order. Each step first says what that part of the code is, then what changes in it.</p></div>
+      <div class="filter-banner" id="filter" hidden></div>
+      <div class="done-banner" id="done-banner"></div>
+      <div id="groups"></div>
+    </section>
   </main>
 </div>
 <div class="toast" id="toast" role="status" hidden></div>
 
 <script id="tour-data" type="application/json">__TOUR_DATA__</script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mermaid/11.12.0/mermaid.min.js"></script>
 <script>
 (function () {
   const T = JSON.parse(document.getElementById("tour-data").textContent);
@@ -357,6 +449,27 @@ body.all-seen .done-banner { display: block; }
   const prose = (s) => s.split(/\n\s*\n/).map((p) => "<p>" + inline(p.trim()) + "</p>").join("");
   const el = (html) => { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstElementChild; };
   const plural = (n, w) => n + " " + w + (n === 1 ? "" : "s");
+
+  const WHO_LABEL = { user: "Users", api: "API clients", developer: "Developers", ops: "Operations" };
+  const PART_STATUS = { new: "New", changed: "Changed", context: "Unchanged, for context", external: "Outside the repo" };
+  const parts = T.map.areas.flatMap((a) => a.parts);
+  const partById = new Map(parts.map((p) => [p.id, p]));
+  const fileByPath = new Map(files.map((f) => [f.path, f]));
+  const levelHead = (tag, title, lead) =>
+    '<div class="level-head"><span class="level-tag">' + tag + '</span><h2 class="level-title">' + title + "</h2>" +
+    '<p class="level-lead">' + lead + "</p></div>";
+  const stepLinks = (nums) => nums.map((n) => '<a class="step-link" href="#g' + n + '">step ' + n + "</a>").join(", ");
+  const partChip = (id, note) => {
+    const p = partById.get(id);
+    return '<a class="chip" href="#p-' + esc(id) + '" data-part="' + esc(id) + '"' + (note ? ' title="' + esc(note) + '"' : "") + ">" +
+      esc(p.name) + (note ? " · " + esc(note) : "") + "</a>";
+  };
+  // A reference to a changed file links to its card; anything else is shown as written.
+  const ref = (text, isPath) => {
+    const f = fileByPath.get(text.replace(/^`|`$/g, ""));
+    if (f) return '<a class="chip path" href="#' + f.key + '" data-file="' + f.key + '" title="' + esc(f.path) + '">' + esc(f.path.split("/").pop()) + "</a>";
+    return isPath ? '<span class="chip path">' + esc(text) + "</span>" : '<span class="chip">' + inline(text) + "</span>";
+  };
 
   // ---------- copy to clipboard, falling back to a selection the viewer copies by hand ----------
   let toastTimer;
@@ -422,6 +535,193 @@ body.all-seen .done-banner { display: block; }
       "<span>at <code>" + esc(T.head) + "</code></span></div>" + commits;
   }
 
+  // ---------- level 1: the big picture ----------
+  function renderOverview() {
+    const visible = T.visible.map((v) =>
+      '<li><span class="who who-' + v.who + '">' + WHO_LABEL[v.who] + "</span><span>" + inline(v.change) +
+      (v.steps.length ? ' <span class="step-links">(' + stepLinks(v.steps) + ")</span>" : "") + "</span></li>").join("");
+    const glossary = T.glossary.length
+      ? '<div class="panel"><h3>Words to know</h3><dl class="glossary">' + T.glossary.map((x) =>
+        "<div><dt>" + inline(x.term) + (x.path ? " " + ref(x.path, true) : "") + "</dt><dd>" + inline(x.meaning) + "</dd></div>").join("") + "</dl></div>"
+      : "";
+    const decisions = T.decisions.length
+      ? '<div class="panel"><h3>Why it is built this way</h3><div class="decisions">' + T.decisions.map((x) =>
+        '<div class="decision"><div class="choice">' + inline(x.choice) + '</div><div class="prose">' + prose(x.why) + "</div>" +
+        (x.instead ? '<div class="instead"><span class="k">Instead of</span>' + inline(x.instead) + "</div>" : "") + "</div>").join("") + "</div></div>"
+      : "";
+    document.getElementById("overview").innerHTML =
+      levelHead("Level 1", "The big picture", "What the branch adds, why it was needed, and what changes once it is merged.") +
+      '<div class="panels two"><div class="panel"><h3>Why it was needed</h3><div class="prose">' + prose(T.why) + "</div></div>" +
+      '<div class="panel"><h3>What changes after merge</h3><ul class="visible">' + visible + "</ul></div></div>" +
+      '<div class="panels">' + glossary +
+      '<div class="panel"><h3>How it works</h3><div class="prose">' + prose(T.how) + "</div>" + diagramsHtml(T.diagrams) + "</div>" +
+      decisions + "</div>";
+  }
+
+  // ---------- level 2: where it lives ----------
+  function renderWhere() {
+    const legend = ["new", "changed", "context", "external"]
+      .filter((s) => parts.some((p) => p.status === s))
+      .map((s) => '<span><i class="st-' + s + '"></i>' + PART_STATUS[s] + "</span>").join("");
+    document.getElementById("where").innerHTML =
+      levelHead("Level 2", "Where it lives", "The parts of the codebase this branch touches, and the parts around them it relies on. Click a part to see what it is and which steps change it.") +
+      '<div class="panel"><div class="diagram-view" id="map-view"></div><div class="legend">' + legend + "</div></div>" +
+      '<div class="areas">' + T.map.areas.map((a) =>
+        '<section class="area"><h3>' + esc(a.name) + '</h3><p class="area-about">' + inline(a.about) + '</p><div class="parts">' +
+        a.parts.map(partCard).join("") + "</div></section>").join("") + "</div>";
+  }
+
+  function partCard(p) {
+    const uses = T.map.links.filter((l) => l.from === p.id);
+    const usedBy = T.map.links.filter((l) => l.to === p.id);
+    const row = (label, html) => "<div><span class=\"k\">" + label + "</span>" + html + "</div>";
+    return '<article class="part st-' + p.status + '" id="p-' + esc(p.id) + '">' +
+      '<div class="part-head"><span class="part-name">' + esc(p.name) + '</span><span class="badge">' + PART_STATUS[p.status] + "</span></div>" +
+      '<div class="part-about prose">' + prose(p.about) + "</div>" +
+      '<div class="part-meta">' +
+      (p.paths.length ? row("Code", p.paths.map((x) => "<code>" + esc(x) + "</code>").join(" ")) : "") +
+      (uses.length ? row("Uses", '<span class="chips">' + uses.map((l) => partChip(l.to, l.label)).join("") + "</span>") : "") +
+      (usedBy.length ? row("Used by", '<span class="chips">' + usedBy.map((l) => partChip(l.from, l.label)).join("") + "</span>") : "") +
+      (p.steps.length ? row("Changed in", plural(p.files.length, "file") + ", " + stepLinks(p.steps)) : "") +
+      "</div>" +
+      (p.steps.length && p.steps.length < T.groups.length ? '<button class="tool" type="button" data-filter="' + esc(p.id) + '">Show only its steps</button>' : "") +
+      "</article>";
+  }
+
+  function showPart(id) {
+    const card = document.getElementById("p-" + id);
+    if (!card) return;
+    card.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    card.classList.remove("flash");
+    void card.offsetWidth;
+    card.classList.add("flash");
+  }
+
+  // ---------- filter: only the steps that change one part ----------
+  let filterPart = null;
+  function setFilter(id) {
+    filterPart = id ? partById.get(id) : null;
+    T.groups.forEach((g, gi) => {
+      const out = !!filterPart && !filterPart.steps.includes(gi + 1);
+      g._el.classList.toggle("filtered-out", out);
+      g._rail.classList.toggle("filtered-out", out);
+    });
+    if (current && current.group._el.classList.contains("filtered-out")) setCurrent(null);
+    paintBanner();
+    queueCrumb();
+  }
+  function paintBanner() {
+    const p = filterPart, banner = document.getElementById("filter");
+    banner.hidden = !p;
+    if (!p) { banner.innerHTML = ""; return; }
+    const seenHidden = document.body.classList.contains("hide-seen")
+      ? p.steps.filter((n) => T.groups[n - 1]._el.classList.contains("done")).length : 0;
+    banner.innerHTML = "<span>Showing the " + plural(p.steps.length, "step") + (p.steps.length === 1 ? " that changes" : " that change") +
+      " <strong>" + esc(p.name) + "</strong>." +
+      (seenHidden ? " " + (seenHidden === p.steps.length ? (p.steps.length === 1 ? "It is" : "All of them are") : seenHidden + " of them are") +
+        " seen and hidden by <strong>Hide seen</strong>." : "") +
+      '</span><button class="tool" type="button" data-filter="">Show all steps</button>';
+  }
+
+  // ---------- diagrams, drawn by mermaid in the page's own colours ----------
+  const diagramSources = [];
+  function diagramsHtml(list) {
+    return list.map((d) => {
+      diagramSources.push(d.mermaid);
+      return '<figure class="diagram"><div class="diagram-title">' + inline(d.title) + "</div>" +
+        '<div class="diagram-view" data-diagram="' + (diagramSources.length - 1) + '"></div>' +
+        (d.caption ? "<figcaption>" + inline(d.caption) + "</figcaption>" : "") + "</figure>";
+    }).join("");
+  }
+
+  const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const isDark = () => {
+    const theme = document.documentElement.dataset.theme;
+    return theme ? theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+  };
+  function mermaidConfig() {
+    const fit = { useMaxWidth: false };
+    return {
+      startOnLoad: false, securityLevel: "strict", theme: "base",
+      themeVariables: {
+        darkMode: isDark(), fontFamily: cssVar("--font-body"), fontSize: "14px",
+        background: cssVar("--surface"), mainBkg: cssVar("--surface"), primaryColor: cssVar("--surface"),
+        primaryTextColor: cssVar("--fg"), primaryBorderColor: cssVar("--muted"), secondaryColor: cssVar("--accent-soft"),
+        tertiaryColor: cssVar("--sunken"), textColor: cssVar("--fg"), lineColor: cssVar("--muted"), titleColor: cssVar("--fg"),
+        clusterBkg: cssVar("--sunken"), clusterBorder: cssVar("--line"), edgeLabelBackground: cssVar("--surface"),
+        noteBkgColor: cssVar("--marker-soft"), noteTextColor: cssVar("--fg"), noteBorderColor: cssVar("--marker"),
+        actorBkg: cssVar("--accent-soft"), actorBorder: cssVar("--accent"), actorTextColor: cssVar("--fg"),
+        actorLineColor: cssVar("--muted"), signalColor: cssVar("--fg"), signalTextColor: cssVar("--fg"),
+        labelBoxBkgColor: cssVar("--surface"), labelBoxBorderColor: cssVar("--line"), labelTextColor: cssVar("--fg"),
+        loopTextColor: cssVar("--fg"), activationBkgColor: cssVar("--sunken"), activationBorderColor: cssVar("--muted"),
+      },
+      flowchart: fit, sequence: fit, class: fit, state: fit, er: fit,
+    };
+  }
+
+  // Mermaid escapes characters as #name; inside a quoted label.
+  const mm = (s) => String(s).replace(/#/g, "#35;").replace(/"/g, "#quot;").replace(/</g, "#lt;").replace(/>/g, "#gt;").replace(/\|/g, "#124;");
+  function mapSource(direction) {
+    const id = (pid) => "p_" + pid.replace(/-/g, "_");
+    const lines = ["flowchart " + direction];
+    T.map.areas.forEach((a, ai) => {
+      lines.push("  subgraph area" + ai + ' ["' + mm(a.name) + '"]');
+      a.parts.forEach((p) => lines.push("    " + id(p.id) + '["' + mm(p.name) + '"]'));
+      lines.push("  end");
+    });
+    T.map.links.forEach((l) => lines.push("  " + id(l.from) + (l.label ? ' -->|"' + mm(l.label) + '"| ' : " --> ") + id(l.to)));
+    const style = (fill, stroke, color, extra) => "fill:" + cssVar(fill) + ",stroke:" + cssVar(stroke) + ",color:" + cssVar(color) + (extra || "");
+    lines.push("  classDef new " + style("--add-bg", "--add-ink", "--fg", ",stroke-width:2px"));
+    lines.push("  classDef changed " + style("--accent-soft", "--accent", "--fg", ",stroke-width:2px"));
+    lines.push("  classDef context " + style("--surface", "--line", "--muted"));
+    lines.push("  classDef external " + style("--sunken", "--chore", "--muted", ",stroke-dasharray:5 4"));
+    parts.forEach((p) => {
+      lines.push("  class " + id(p.id) + " " + p.status);
+      lines.push("  click " + id(p.id) + ' href "#p-' + p.id + '"');
+    });
+    return lines.join("\n");
+  }
+
+  let drawRun = 0, drawCount = 0;
+  async function drawOne(view, source, run) {
+    try {
+      await mermaid.parse(source);
+      const { svg } = await mermaid.render("mermaid-" + ++drawCount, source);
+      if (run !== drawRun) return;
+      // Each diagram gets its own shadow root, so its ids and classes never meet the page's.
+      view.textContent = "";
+      const host = view.appendChild(document.createElement("div"));
+      host.attachShadow({ mode: "open" }).innerHTML = svg;
+      const el = host.shadowRoot.querySelector("svg");
+      Object.assign(el.style, { display: "block", margin: "0 auto", maxWidth: "100%", height: "auto" });
+      const width = el.viewBox.baseVal ? el.viewBox.baseVal.width : 0;
+      // Never scale a diagram up; scale it down to the column, then scroll below 560px.
+      if (width) { el.style.width = width + "px"; el.style.minWidth = Math.min(width, 560) + "px"; }
+    } catch (e) {
+      if (run !== drawRun) return;
+      view.innerHTML = '<div class="diagram-error">This diagram could not be drawn: ' + esc(String(e && e.message || e).split("\n")[0]) + "</div><pre>" + esc(source) + "</pre>";
+    }
+  }
+
+  let mapDirection = null;
+  async function drawDiagrams() {
+    const run = ++drawRun;
+    const mapView = document.getElementById("map-view");
+    const views = [...document.querySelectorAll("[data-diagram]")];
+    if (!window.mermaid) {
+      mapView.innerHTML = '<div class="diagram-error">The diagram library did not load, so the map is shown as the list below.</div>';
+      views.forEach((v) => { v.innerHTML = '<div class="diagram-error">The diagram library did not load. Its source:</div><pre>' + esc(diagramSources[+v.dataset.diagram]) + "</pre>"; });
+      return;
+    }
+    mermaid.initialize(mermaidConfig());
+    mapDirection = mapView.clientWidth >= 760 ? "LR" : "TB";
+    await drawOne(mapView, mapSource(mapDirection), run);
+    for (const v of views) {
+      if (run !== drawRun) return;
+      await drawOne(v, diagramSources[+v.dataset.diagram], run);
+    }
+  }
+
   // ---------- rail ----------
   function renderRail() {
     const rail = document.getElementById("rail");
@@ -429,7 +729,7 @@ body.all-seen .done-banner { display: block; }
       const li = el('<li class="rail-group"><a href="#g' + (gi + 1) + '"><span class="rail-num">' + (gi + 1) + "</span><span>" + esc(g.title) + '</span></a><ul class="rail-files"></ul></li>');
       g.files.forEach((f) => {
         const name = f.path.split("/").pop();
-        const a = el('<li><a href="#' + f.key + '" title="' + esc(f.path) + '"><span class="dot"></span><span class="name">' + esc(name) + "</span></a></li>");
+        const a = el('<li><a href="#' + f.key + '" data-file="' + f.key + '" title="' + esc(f.path) + '"><span class="dot"></span><span class="name">' + esc(name) + "</span></a></li>");
         f._rail = a.firstElementChild;
         li.querySelector("ul").appendChild(a);
       });
@@ -443,10 +743,13 @@ body.all-seen .done-banner { display: block; }
     const root = document.getElementById("groups");
     T.groups.forEach((g, gi) => {
       const sec = el('<section class="group" id="g' + (gi + 1) + '"><div class="group-head">' +
-        '<div class="group-num">' + (gi + 1) + "</div>" +
+        '<div class="group-num">' + (gi + 1) + '</div><div class="group-text">' +
         '<h2 class="group-title">' + esc(g.title) + '<span class="role role-' + g.role + '">' + ROLE_LABEL[g.role] + "</span></h2>" +
         '<div class="group-meta"></div>' +
-        '<div class="group-desc prose">' + prose(g.description) + "</div></div></section>");
+        (g.parts.length ? '<div class="group-where"><span class="k">On the map</span><span class="chips">' + g.parts.map((id) => partChip(id)).join("") + "</span></div>" : "") +
+        (g.context ? '<div class="group-context"><span class="step-label">What this part of the code is</span><div class="prose">' + prose(g.context) + "</div></div>" : "") +
+        '<div><span class="step-label">What this step changes</span><div class="group-desc prose">' + prose(g.description) + "</div></div>" +
+        diagramsHtml(g.diagrams) + "</div></div></section>");
       g._el = sec;
       g._head = sec.querySelector(".group-head");
       g._num = gi + 1;
@@ -460,7 +763,10 @@ body.all-seen .done-banner { display: block; }
     const base = parts.pop();
     const dir = parts.length ? parts.join("/") + "/" : "";
     const from = f.oldPath ? '<span class="from">' + esc(f.oldPath) + " → </span>" : "";
-    const card = el('<article class="file" id="' + f.key + '">' +
+    const intro = (f.about ? "<div><span class=\"k\">What it is</span>" + inline(f.about) + "</div>" : "") +
+      (f.usedBy.length ? "<div><span class=\"k\">Used by</span><span class=\"chips\">" + f.usedBy.map((u) => ref(u)).join("") + "</span></div>" : "") +
+      (f.note ? "<div><span class=\"k\">Change</span>" + inline(f.note) + "</div>" : "");
+    const card = el('<article class="file' + (intro ? " has-intro" : "") + '" id="' + f.key + '">' +
       '<div class="file-head">' +
       '<button class="toggle" type="button" aria-label="Open or close ' + esc(f.path) + '">' + CHEVRON + "</button>" +
       '<span class="status status-' + f.status + '" title="' + (STATUS_LABEL[f.status] || f.status) + '">' + f.status + "</span>" +
@@ -468,8 +774,8 @@ body.all-seen .done-banner { display: block; }
       '<button class="copy" type="button" title="Copy path" aria-label="Copy path ' + esc(f.path) + '">' + COPY + "</button>" +
       '<span class="counts"><span class="plus">+' + f.additions + '</span><span class="minus">−' + f.deletions + "</span></span>" +
       '<button class="seen-btn" type="button" aria-pressed="false"><span class="box">' + CHECK + "</span>Seen</button>" +
-      (f.note ? '<div class="file-note">' + inline(f.note) + "</div>" : "") +
-      '</div><div class="file-body"></div></article>');
+      "</div>" + (intro ? '<div class="file-intro">' + intro + "</div>" : "") +
+      '<div class="file-body"></div></article>');
     f._el = card;
     f._revealed = new Set();
     f._open = !f.collapsed && !seen[f.key];
@@ -518,7 +824,7 @@ body.all-seen .done-banner { display: block; }
     });
     const note = (x) => {
       const range = x.start === (x.end ?? x.start) ? "line " + x.start : "lines " + x.start + "–" + x.end;
-      return '<tr class="note"><td colspan="3"><div class="margin-note"><span class="label">Look here · ' + (x.side === "old" ? "old " : "") + range + "</span>" + inline(x.note) + "</div></td></tr>";
+      return '<tr class="note"><td colspan="3"><div class="margin-note"><span class="note-label">Look here · ' + (x.side === "old" ? "old " : "") + range + "</span>" + inline(x.note) + "</div></td></tr>";
     };
     const num = (n) => n == null ? '<td class="num"></td>' : '<td class="num" data-line="' + n + '" title="Copy ' + esc(f.path) + ":" + n + '">' + n + "</td>";
     const header = (h) => "@@ −" + h.oldStart + " +" + h.newStart + " @@ " + esc(h.context);
@@ -606,6 +912,7 @@ body.all-seen .done-banner { display: block; }
     document.body.classList.toggle("all-seen", done === files.length && files.length > 0);
     if (crumbGroup) document.getElementById("crumb").classList.toggle("done", crumbGroup._el.classList.contains("done"));
     document.getElementById("done-banner").textContent = "All " + files.length + " files seen. That is the whole branch.";
+    paintBanner();
   }
 
   // ---------- current-step strip ----------
@@ -647,7 +954,7 @@ body.all-seen .done-banner { display: block; }
   new ResizeObserver(queueCrumb).observe(document.getElementById("main"));
 
   // ---------- navigation ----------
-  let current = files[0];
+  let current = null;
   function setCurrent(f) {
     if (current && current._rail) current._rail.classList.remove("current");
     current = f;
@@ -687,11 +994,19 @@ body.all-seen .done-banner { display: block; }
     e.preventDefault();
   });
 
-  document.getElementById("hide-seen").addEventListener("click", (e) => {
-    const on = e.currentTarget.getAttribute("aria-pressed") !== "true";
-    e.currentTarget.setAttribute("aria-pressed", String(on));
+  const hideSeenBtn = document.getElementById("hide-seen");
+  function setHideSeen(on) {
+    hideSeenBtn.setAttribute("aria-pressed", String(on));
     document.body.classList.toggle("hide-seen", on);
-  });
+    if (on && current && current._el.offsetParent === null) setCurrent(null);
+    paintBanner();
+  }
+  hideSeenBtn.addEventListener("click", () => setHideSeen(hideSeenBtn.getAttribute("aria-pressed") !== "true"));
+  // A link to something the filter or Hide seen hides brings it back before following it.
+  function reveal(el, group) {
+    if (group._el.classList.contains("filtered-out")) setFilter(null);
+    if (el.offsetParent === null) setHideSeen(false);
+  }
   const wsBtn = document.getElementById("hide-ws");
   wsBtn.setAttribute("aria-pressed", String(hideWs));
   wsBtn.addEventListener("click", () => {
@@ -703,14 +1018,67 @@ body.all-seen .done-banner { display: block; }
   document.getElementById("expand-all").addEventListener("click", () => files.forEach((f) => setOpen(f, true)));
   document.getElementById("collapse-all").addEventListener("click", () => files.forEach((f) => setOpen(f, false)));
 
+  // Links between levels: a part opens its card on the map, a file opens its diff, a step
+  // scrolls into view. Map nodes are links inside a diagram's shadow root.
+  document.addEventListener("click", (e) => {
+    const node = e.composedPath().find((n) => n instanceof Element && n.closest("svg") && /^#p-/.test(n.getAttribute("href") || n.getAttribute("xlink:href") || ""));
+    if (node) { e.preventDefault(); showPart((node.getAttribute("href") || node.getAttribute("xlink:href")).slice(3)); return; }
+    const a = e.target.closest("a[data-part], a[data-file], a[href^='#g'], button[data-filter]");
+    if (!a) return;
+    if (a.dataset.filter !== undefined) {
+      setFilter(a.dataset.filter || null);
+      if (a.dataset.filter) document.getElementById("walkthrough").scrollIntoView({ block: "start" });
+      return;
+    }
+    if (a.dataset.part) { e.preventDefault(); showPart(a.dataset.part); return; }
+    if (a.dataset.file) {
+      e.preventDefault();
+      const f = files.find((x) => x.key === a.dataset.file);
+      reveal(f._el, f.group);
+      setOpen(f, true);
+      goTo(f);
+      return;
+    }
+    const g = T.groups[+a.getAttribute("href").slice(2) - 1];
+    if (g) reveal(g._el, g);
+  });
+
   // ---------- boot ----------
+  T.groups.forEach((g) => g.files.forEach((f) => { f.group = g; }));
   renderIntro();
+  renderOverview();
+  renderWhere();
   renderRail();
   renderGroups();
   files.forEach((f) => { setOpen(f, f._open); paintFile(f); observer.observe(f._el); });
   paintProgress();
-  setCurrent(files[0]);
-  if (location.hash) { const f = files.find((x) => "#" + x.key === location.hash); if (f) { setOpen(f, true); goTo(f); } }
+  // Diagrams drawn later change the height of the levels above the steps, so the page lands on
+  // the linked element now and again once they are drawn, unless the reader has moved by then.
+  let landing = null, readerMoved = false;
+  if (location.hash) {
+    const f = files.find((x) => "#" + x.key === location.hash);
+    if (f) { setOpen(f, true); setCurrent(f); }
+    let id = location.hash.slice(1);
+    try { id = decodeURIComponent(id); } catch (e) {}
+    landing = f ? f._el : document.getElementById(id);
+    if (landing) landing.scrollIntoView({ block: "start" });
+  }
+  ["wheel", "touchstart", "keydown", "mousedown"].forEach((type) => addEventListener(type, () => { readerMoved = true; }, { passive: true, once: true }));
+
+  // Diagrams take the page's colours and fonts, so they are drawn once fonts are in and again
+  // when the theme changes or the map would read better in the other direction.
+  let drawing = Promise.resolve();
+  const redraw = () => { drawing = drawing.then(drawDiagrams); };
+  (document.fonts ? document.fonts.ready : Promise.resolve()).then(() => {
+    redraw();
+    drawing.then(() => { if (landing && !readerMoved) landing.scrollIntoView({ block: "start" }); });
+  });
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", redraw);
+  new MutationObserver(redraw).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  new ResizeObserver(() => {
+    const want = document.getElementById("map-view").clientWidth >= 760 ? "LR" : "TB";
+    if (mapDirection && want !== mapDirection) { mapDirection = want; redraw(); }
+  }).observe(document.getElementById("map-view"));
 
   if (window.claude && window.claude.use) {
     window.claude.use("db").then((store) => {
