@@ -320,10 +320,12 @@ bash plugins/clementbresson/skills/orca-new-task/tests/start-task.test.sh
 
 Finishes an Orca worktree in one step, when you decide the work is ready.
 
-1. **A commit message and a plan.** You run the command, from the orchestrator or from
-   the worktree's own session. The agent writes the commit message and opens a tab in
-   the main checkout, showing the commits, loose work, full message and everything
-   that will happen.
+1. **Conflicts, a commit message and a plan.** You run the command, from the
+   orchestrator or from the worktree's own session. The agent first checks the work
+   against the target, and resolves any merge conflicts in the worktree, asking you about
+   any that aren't trivial. Then it writes the commit message and opens a tab in the main
+   checkout, showing the commits, loose work, full message and everything that will
+   happen.
 2. **Your `y`.** Nothing changes before you answer in that tab.
 3. **Squash and land.** Everything in the worktree, committed or not, becomes one
    commit on top of the branch the main checkout has out. History stays linear. It is
@@ -340,14 +342,14 @@ Every stop says what stands, and running the same command again picks up from th
 | Stop | What stands |
 |---|---|
 | A commit hook fails | Nothing landed. The commits are restored and all the work is staged |
-| A rebase conflict | Nothing landed. The work is one commit on the branch, ready for `git rebase` |
+| A conflict, when the target moved after the check | Nothing landed. The work is one commit on the branch, ready for `git merge` |
 | The push is rejected | Nothing landed, and local is untouched |
 | The archive hook fails | The work has landed. The worktree is kept until the hook passes or you waive it |
 
 It refuses before changing anything when the main checkout has uncommitted changes,
 when local and `origin` have diverged, while a supervised worker is still active in the
 worktree, or from a terminal inside the worktree. It also refuses work it can't land
-safely: unresolved conflicts, a nested git repo, skip-worktree files, a locked worktree or
+safely: conflicts with the target, unresolved conflicts, a nested git repo, skip-worktree files, a locked worktree or
 initialised submodules. If the worktree changes after the plan is shown, it stops and asks
 for a new run. It never force-pushes. A branch already pushed to `origin` stays there, and
 the plan gives the command to delete it.
@@ -371,7 +373,8 @@ is nothing to clean.
 
 - [Orca](https://github.com/stablyai/orca) running, with its `orca` CLI on `PATH`, and a
   worktree Orca manages
-- `bash`, git, and an `origin` that accepts direct pushes to the target. For a repo
+- `bash`, git (2.40 or later to catch conflicts before the plan), and an `origin` that
+  accepts direct pushes to the target. For a repo
   that lands through pull requests, use its own flow
 
 ### Usage

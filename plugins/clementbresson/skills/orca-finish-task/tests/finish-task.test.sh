@@ -47,7 +47,7 @@ case "$1 ${2:-}" in
     printf '{"result":{"workers":[{"resource":{"worktreeId":"repo::%s"}}]}}\n' "${STUB_ACTIVE_WORKER:-/none}"
     ;;
   "terminal list")
-    [ -z "${STUB_WRITE_DURING_PLAN:-}" ] || echo late >"$STUB_WRITE_DURING_PLAN"
+    [ -z "${STUB_DURING_PLAN:-}" ] || /bin/bash -c "$STUB_DURING_PLAN" >/dev/null 2>&1
     printf '{"result":{"terminals":[{"handle":"term_1"}]}}\n'
     ;;
   "terminal create")
@@ -284,28 +284,79 @@ case $out in
 esac
 check "pushes the local commits too" "$(git -C "$repo/origin.git" log -2 --format=%s main | tr '\n' ,)" "Add the thing,only local,"
 
-# A conflict lands nothing and leaves one commit to fix; running again finishes
+# Conflicts with the target, uncommitted work included, are found before anything changes
 repo=$(new_repo conflict)
 commit_in "$repo/wt" file.txt mine "first"
-commit_in "$repo/wt" a.txt a "second"
+printf 'loose mine\n' >"$repo/wt/new.txt"
 advance_origin "$repo" file.txt theirs "on origin"
-origin_before=$(git -C "$repo/origin.git" rev-parse main)
-human "$repo/main" run "$repo/wt" "$message"
-check "a conflict stops with exit 1" "$code" 1
-case $out in
-  *'does not rebase cleanly'*'file.txt'*) pass "a conflict names the file" ;;
-  *) fail "a conflict names the file" "$out" ;;
+advance_origin "$repo" new.txt "loose theirs" "also on origin"
+agent "$repo/wt" show
+case "$code:$out" in
+  0:*'CONFLICTS with origin/main'*'git merge origin/main'*'  file.txt'*'  new.txt'*) pass "show names the conflicting files, uncommitted ones too" ;;
+  *) fail "show names the conflicting files, uncommitted ones too" "exit $code: $out" ;;
 esac
-check "a conflict pushes nothing" "$(git -C "$repo/origin.git" rev-parse main)" "$origin_before"
-check "a conflict leaves a clean worktree" "$(git -C "$repo/wt" status --porcelain)" ""
-check "a conflict leaves one commit" "$(git -C "$repo/wt" rev-list --count main..work)" 1
-git -C "$repo/wt" rebase --quiet main >/dev/null 2>&1
+origin_before=$(git -C "$repo/origin.git" rev-parse main)
+head_before=$(git -C "$repo/wt" rev-parse HEAD)
+human "$repo/main" run "$repo/wt" "$message"
+refused "run refuses conflicts" "conflicts with origin/main in these files"
+case $out in
+  *'Go ahead'*) fail "run refuses conflicts before asking" "$out" ;;
+  *'file.txt'*'new.txt'*'git merge origin/main'*) pass "run refuses conflicts before asking" ;;
+  *) fail "run refuses conflicts before asking" "$out" ;;
+esac
+check "refused conflicts push nothing" "$(git -C "$repo/origin.git" rev-parse main)" "$origin_before"
+check "refused conflicts keep the commits" "$(git -C "$repo/wt" rev-parse HEAD)" "$head_before"
+check "refused conflicts keep the work unstaged" "$(git -C "$repo/wt" status --short new.txt)" "?? new.txt"
+agent "$repo/main" open "$repo/wt" "$message"
+refused "open refuses conflicts" "conflicts with origin/main"
+if grep -qx 'create' "$STUB_LOG"; then fail "open opens no tab on conflicts" "create ran"; else pass "open opens no tab on conflicts"; fi
+
+# Resolved as the skill says: commit the loose work, merge the target in, resolve, commit
+git -C "$repo/wt" add -A
+git -C "$repo/wt" commit --quiet -m "loose"
+git -C "$repo/wt" merge --quiet origin/main >/dev/null 2>&1
+printf 'both\n' >"$repo/wt/file.txt"
+printf 'loose both\n' >"$repo/wt/new.txt"
+git -C "$repo/wt" add -A
+git -C "$repo/wt" commit --quiet --no-edit
+agent "$repo/wt" show
+case "$code:$out" in
+  0:*'conflicts with origin/main: none'*) pass "show reports no conflicts once merged" ;;
+  *) fail "show reports no conflicts once merged" "exit $code: $out" ;;
+esac
+human "$repo/main" run "$repo/wt" "$message"
+check "finishes once the conflicts are resolved" "$code" 0
+check "the resolution lands" "$(git -C "$repo/origin.git" show main:file.txt; git -C "$repo/origin.git" show main:new.txt)" "both
+loose both"
+check "a merged-in target lands as one commit on top" "$(git -C "$repo/origin.git" log --format=%s main | tr '\n' ,)" "Add the thing,also on origin,on origin,one,"
+
+# Should the target move after the check, a conflict still lands nothing; merging it in and running again finishes
+repo=$(new_repo race)
+commit_in "$repo/wt" file.txt mine "first"
+commit_in "$repo/wt" a.txt a "second"
+origin_before=$(git -C "$repo/origin.git" rev-parse main)
+STUB_DURING_PLAN="printf 'theirs\n' >'$repo/main/file.txt' && git -C '$repo/main' commit --quiet -am 'local'"
+export STUB_DURING_PLAN
+human "$repo/main" run "$repo/wt" "$message"
+unset STUB_DURING_PLAN
+check "a late conflict stops with exit 1" "$code" 1
+case $out in
+  *'does not rebase cleanly'*'file.txt'*'git merge main'*) pass "a late conflict names the file and the way out" ;;
+  *) fail "a late conflict names the file and the way out" "$out" ;;
+esac
+check "a late conflict pushes nothing" "$(git -C "$repo/origin.git" rev-parse main)" "$origin_before"
+check "a late conflict leaves a clean worktree" "$(git -C "$repo/wt" status --porcelain)" ""
+check "a late conflict leaves one commit" "$(git -C "$repo/wt" rev-list --count main..work)" 1
+human "$repo/main" run "$repo/wt" "$message"
+refused "running again names the conflict with the local target" "conflicts with main in these files"
+git -C "$repo/wt" merge --quiet main >/dev/null 2>&1
 printf 'both\n' >"$repo/wt/file.txt"
 git -C "$repo/wt" add file.txt
-GIT_EDITOR=true git -C "$repo/wt" rebase --continue >/dev/null 2>&1
+git -C "$repo/wt" commit --quiet --no-edit
 human "$repo/main" run "$repo/wt" "$message"
-check "running again after a conflict finishes" "$code" 0
-check "the resolution lands" "$(git -C "$repo/origin.git" show main:file.txt)" "both"
+check "running again after a late conflict finishes" "$code" 0
+check "the late resolution lands" "$(git -C "$repo/origin.git" show main:file.txt)" "both"
+check "the late resolution keeps history linear" "$(git -C "$repo/origin.git" rev-list --merges --count main)" 0
 
 # A failing git hook restores the commits and keeps the work
 repo=$(new_repo githook)
@@ -432,9 +483,9 @@ refused "refuses a bare repo with no main checkout" "no main checkout"
 repo=$(new_repo late)
 commit_in "$repo/wt" a.txt a "first"
 origin_before=$(git -C "$repo/origin.git" rev-parse main)
-STUB_WRITE_DURING_PLAN="$repo/wt/late.env"; export STUB_WRITE_DURING_PLAN
+STUB_DURING_PLAN="echo late >'$repo/wt/late.env'"; export STUB_DURING_PLAN
 human "$repo/main" run "$repo/wt" "$message"
-unset STUB_WRITE_DURING_PLAN
+unset STUB_DURING_PLAN
 refused "refuses when the worktree changed after the plan" "changed after the plan"
 check "a changed worktree pushes nothing" "$(git -C "$repo/origin.git" rev-parse main)" "$origin_before"
 check "a changed worktree keeps its commit" "$(git -C "$repo/wt" log -1 --format=%s)" "first"
@@ -514,7 +565,7 @@ repo=$(new_repo show)
 commit_in "$repo/wt" a.txt a "first"
 agent "$repo/wt" show
 case "$code:$out" in
-  0:*"worktree: $repo/wt"*"branch: work"*"target: main"*"first"*) pass "show takes the current worktree" ;;
+  0:*"worktree: $repo/wt"*"branch: work"*"target: main"*"conflicts with origin/main: none"*"first"*) pass "show takes the current worktree" ;;
   *) fail "show takes the current worktree" "exit $code: $out" ;;
 esac
 agent "$repo/main" show
@@ -543,6 +594,10 @@ single=$(new_repo single)
 git -C "$single/main" worktree remove "$single/wt"
 agent "$single/main" show
 refused "show refuses a repo with no worktree" "no linked worktree"
+STUB_ACTIVE_WORKER="$repo/wt"; export STUB_ACTIVE_WORKER
+agent "$repo/main" show work
+refused "show refuses while a worker is active there" "still active"
+unset STUB_ACTIVE_WORKER
 
 # open
 repo=$(new_repo open)

@@ -8,11 +8,13 @@
 #        finish-task.sh run WORKTREE MESSAGE_FILE
 #
 # NAME is a worktree's branch, the last part of its branch, its directory name or its path. show prints what a commit
-# message needs, and open puts `run` in a new Orca tab in the main checkout. run is for a human: it refuses an agent
-# session or a terminal-less caller, and does nothing until the human answers y.
+# message needs and the files where the work conflicts with the target, and open puts `run` in a new Orca tab in the
+# main checkout. open and run refuse while there are conflicts. run is for a human: it refuses an agent session or a
+# terminal-less caller, and does nothing until the human answers y.
 #
 # Exit codes: 0 ok, 1 stopped partway and the output says what stands, 2 refused or declined with nothing changed.
-# Needs bash 3.2, git and orca; no jq, since not every machine has it.
+# Needs bash 3.2, git and orca; no jq, since not every machine has it. Checking conflicts ahead needs git 2.40; an
+# older git skips that check, and the rebase still stops on them before anything is pushed.
 set -u
 
 # On a terminal, git log would stop in a pager in the middle of the plan.
@@ -79,13 +81,53 @@ worktree_status() {
   git -C "$worktree" status "$1" --untracked-files=normal
 }
 
-# Sets base to where the work starts. A local target behind origin would count other people's commits as this work.
+# Sets target_tip to the commit the work lands on, the newer of local and origin, and base to where the work starts.
+# A local target behind origin would count other people's commits as this work.
 set_base() {
   if git -C "$worktree" merge-base --is-ancestor "$target_ref" "$origin_ref" 2>/dev/null; then
-    base=$(git -C "$worktree" merge-base "$origin_ref" HEAD)
+    target_tip=$origin_ref
+    target_tip_name=origin/$target
   else
-    base=$(git -C "$worktree" merge-base "$target_ref" HEAD)
+    target_tip=$target_ref
+    target_tip_name=$target
   fi
+  base=$(git -C "$worktree" merge-base "$target_tip" HEAD)
+}
+
+# The tree add -A would commit, from a copy of the index, so nothing is staged.
+tree_to_commit() {
+  scratch_index=$(mktemp)
+  cp "$(git -C "$worktree" rev-parse --git-path index)" "$scratch_index"
+  GIT_INDEX_FILE=$scratch_index git -C "$worktree" add -A >/dev/null 2>&1
+  GIT_INDEX_FILE=$scratch_index git -C "$worktree" write-tree
+  rm -f "$scratch_index"
+}
+
+# Prints the files where the work, uncommitted changes included, conflicts with the target's tip: the ones the rebase
+# after the squash would stop on. Changes nothing. Returns 1 when there are some, and 2 when this git can't tell.
+files_conflicting_with_target() {
+  merged=$(git -C "$worktree" merge-tree --write-tree --name-only --no-messages --merge-base="$base" \
+    "$target_tip" "$(tree_to_commit)" 2>/dev/null)
+  case $? in
+    0) return 0 ;;
+    1)
+      printf '%s\n' "$merged" | sed 1d
+      return 1
+      ;;
+    *) return 2 ;;
+  esac
+}
+
+print_conflicts() {
+  conflicts=$(files_conflicting_with_target)
+  case $? in
+    0) echo "conflicts with $target_tip_name: none" ;;
+    1)
+      echo "CONFLICTS with $target_tip_name, to resolve before finishing. In the worktree, run: git merge $target_tip_name"
+      printf '%s\n' "$conflicts" | sed 's/^/  /'
+      ;;
+    *) echo "conflicts with $target_tip_name: unknown, since checking them ahead needs git 2.40 or later" ;;
+  esac
 }
 
 # Sets worktree_json, or refuses when Orca does not know the worktree.
@@ -117,11 +159,14 @@ check_no_active_worker() {
 show() {
   git -C "$worktree" fetch --quiet origin "$target_ref" 2>/dev/null
   check_managed
+  # The agent resolves conflicts in the worktree after this, which must not race a worker still writing there.
+  check_no_active_worker
   set_base
   echo "worktree: $worktree"
   echo "branch: $branch"
   echo "target: $target (main checkout: $main)"
   base_warning
+  print_conflicts
   echo
   echo "commits since $target:"
   git -C "$worktree" log --format='%h %s' "$base..HEAD"
@@ -207,6 +252,17 @@ preflight() {
   if [ "$local_ahead" -gt 0 ] && [ "$local_behind" -gt 0 ]; then
     refuse "local $target and origin/$target have diverged. Reconcile them in the main checkout first."
   fi
+  set_base
+  conflicts=$(files_conflicting_with_target)
+  case $? in
+    1)
+      refuse "the work conflicts with $target_tip_name in these files:
+$(printf '%s\n' "$conflicts" | sed 's/^/  /')
+In $worktree, run: git merge $target_tip_name
+Resolve the conflicts there, or ask the agent to, commit the merge, then run this command again."
+      ;;
+    2) echo "Note: this git can't check for conflicts ahead. If there are some, the finish stops before pushing." >&2 ;;
+  esac
   landed=false
   if [ -z "$(worktree_status --porcelain)" ] &&
     git -C "$worktree" merge-base --is-ancestor HEAD "$origin_ref"; then
@@ -214,14 +270,10 @@ preflight() {
   fi
 }
 
-# HEAD and the tree add -A would commit, from a copy of the index, so nothing is staged yet.
+# HEAD and the tree add -A would commit, so nothing is staged yet.
 fingerprint() {
-  scratch_index=$(mktemp)
-  cp "$(git -C "$worktree" rev-parse --git-path index)" "$scratch_index"
-  GIT_INDEX_FILE=$scratch_index git -C "$worktree" add -A >/dev/null 2>&1
-  GIT_INDEX_FILE=$scratch_index git -C "$worktree" write-tree
+  tree_to_commit
   git -C "$worktree" rev-parse HEAD
-  rm -f "$scratch_index"
 }
 
 print_plan() {
@@ -290,8 +342,8 @@ rebase_onto_target() {
   stop "the work does not rebase cleanly onto $target. Nothing landed. It is safe as one commit on $branch.
 Conflicting files:
 $(printf '%s\n' "$conflicts" | sed 's/^/  /')
-In $worktree, run: git rebase $target
-Solve the conflicts there, or ask the worktree's agent to, then run this command again."
+In $worktree, run: git merge $target
+Resolve the conflicts there, or ask the agent to, commit the merge, then run this command again."
 }
 
 remove_worktree() {
