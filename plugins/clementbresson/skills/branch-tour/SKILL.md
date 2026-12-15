@@ -1,7 +1,6 @@
 ---
 name: branch-tour
 description: Walk through everything a finished branch changed, top-down, as an interactive artifact page: the big picture and the why, a clickable map of where the change lives, then every file in reading order with a seen checkbox.
-disable-model-invocation: true
 argument-hint: "[base branch]"
 ---
 
