@@ -6,6 +6,7 @@ so every skill is called as `/clementbresson:<skill>`.
 | Skill | What it does |
 |---|---|
 | [`/clementbresson:pr-review`](#pr-review) | Turns a pull request into a logical reading order |
+| [`/clementbresson:peer-review`](#peer-review) | Reviews a pull request: only verified issues, each with a comment ready to post |
 | [`/clementbresson:branch-tour`](#branch-tour) | Teaches a finished branch top-down: big picture, map, then every diff |
 | [`/clementbresson:demo-video`](#demo-video) | Records a captioned demo video of a local web app |
 | [`/clementbresson:ddd-map`](#ddd-map) | Maps a codebase's domain (DDD) as an interactive page |
@@ -91,6 +92,61 @@ Or call the skill directly. With no number it uses the PR of the current branch:
 - **Viewed state:** noise files are ticked as *Viewed* for you only (viewed
   state is per-user). Every marked file is listed in the walkthrough and in
   Claude's reply. Untick any of them on the *Files changed* tab to bring it back.
+
+---
+
+## peer-review
+
+Ask « review PR 123 ». It finds the issues a senior reviewer would raise on a pull
+request, and only those:
+
+1. **Independent reviewers.** The changed files are cut into slices of about 1,500
+   lines. Each slice gets four reviewer agents, each working alone through one lens:
+   behavior change by change, behavior and performance along each real flow (with the
+   data production holds), security, and the codebase's conventions (its written rules
+   and its established patterns, including code that rebuilds what already exists or
+   brings a new pattern no human asked for). Reviewers get the code and nothing else,
+   so they don't share a bias.
+2. **Every finding is challenged.** One verifier agent per candidate rebuilds its
+   reasoning from the code and looks for what would refute it: a guard upstream, a
+   global middleware, an index, a rule out of scope, a team already moving to the new
+   way. What it cannot confirm is dropped.
+3. **A high bar.** An issue is reported only when the PR introduced it, it is real,
+   it has a trigger that will happen with real users and data, and it must or should
+   be fixed before merging. No nits, no style, no improbable paths, nothing the
+   linter or test suite will catch.
+4. **A page to work from.** The verified issues are published as a private claude.ai
+   artifact. Each one has the code, the reasoning step by step, when it happens, the
+   impact, the fix, what the verifier checked, and a short comment for its line, with a
+   copy button, a link to that line on GitHub and a *Posted* checkbox.
+
+Comments are written in the language you ask for, in the request or in your
+`CLAUDE.md`; otherwise in the language of the PR's discussion. The rest of the page is
+in the language you write in. Nothing is posted to GitHub: you post the comments you
+choose.
+
+The PR is checked out in a separate worktree under a locally ignored `.peer-review/`
+folder, so your checkout is never touched. Line positions, code excerpts and links
+come from git, and the build refuses a finding no verifier confirmed, a confirmed
+issue left out, or a comment on a line outside the diff.
+
+### Requirements
+
+- Python 3 and git
+- [GitHub CLI](https://cli.github.com) logged in, to review a pull request (a local
+  branch works without it, with no GitHub links)
+- Claude Code with artifacts enabled (claude.ai login), to publish the page
+
+### Usage
+
+```
+/clementbresson:peer-review 123
+/clementbresson:peer-review https://github.com/acme/shop/pull/123
+/clementbresson:peer-review                # the current branch's PR
+```
+
+To always get the comments in one language, add a line to your `~/.claude/CLAUDE.md`
+such as « Write pull request review comments in French. »
 
 ---
 

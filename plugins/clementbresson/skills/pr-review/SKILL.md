@@ -1,6 +1,6 @@
 ---
 name: pr-review
-description: Use when the user wants to review a GitHub pull request, asks for a walkthrough or reading order for a PR, or says a PR is too big or hard to follow. Produces a dependency-ordered, grouped walkthrough posted into the PR description, and marks noise files as viewed. Requires the gh CLI.
+description: Use when the user asks for a reading order or walkthrough of a GitHub pull request, or says a PR is too big or hard to follow. Produces a dependency-ordered, grouped walkthrough posted into the PR description, and marks noise files as viewed. It maps the PR and finds no issues; peer-review does that. Requires the gh CLI.
 ---
 
 # PR reading order

@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__REVIEW_TITLE__</title>
+<meta name="claude:search" content="A code review report for a pull request. It lists each verified issue with the reasoning that leads to it, the code it concerns, and a short comment ready to paste on the pull request. Issues are ranked must fix, then should fix, under counts of how many candidate issues reviewers raised and verifiers confirmed. Similar to a code audit or a review checklist.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Libre+Caslon+Text:wght@400;700&family=Inter:wght@400;500;600&display=swap">
+<style>
+/* A review read like a bulletin: the verdict as the headline, key figures beside the funnel
+   that produced them, then one card per issue. Each card reads top-down: what, where, the
+   code, the reasoning step by step, then the comment to paste. */
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#ffffff, #0d1416);
+  --ink: light-dark(#14161a, #e4eaeb);
+  --mute: light-dark(#5a6068, #95a3a5);
+  --rule: light-dark(#e2e5e8, #223033);
+  --teal: light-dark(#0b5d63, #63c3c8);
+  --tealsoft: light-dark(#e9f3f3, #12262a);
+  --red: light-dark(#b42318, #ff8b7e);
+  --redsoft: light-dark(#fdeeec, #2c1715);
+  --amber: light-dark(#8a5200, #f2b45c);
+  --ambersoft: light-dark(#fdf2e0, #2a2112);
+  --code: light-dark(#f5f6f7, #0f1c1f);
+  --hit: light-dark(#fff1b8, #3b3213);
+  --serif: "Libre Caslon Text", Georgia, "Times New Roman", serif;
+  --sans: Inter, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+:root[data-theme=light] { color-scheme: light; }
+:root[data-theme=dark] { color-scheme: dark; }
+* { box-sizing: border-box; min-width: 0; }
+html { scroll-padding-top: 24px; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.6 var(--sans); overflow-x: clip; }
+a { color: var(--teal); }
+code { font: 0.88em var(--mono); background: var(--code); padding: 0 3px; border-radius: 4px; overflow-wrap: anywhere; }
+.wrap { max-width: 900px; margin: 0 auto; padding: 0 20px; }
+
+header { border-top: 6px solid var(--teal); padding: 36px 0 28px; border-bottom: 1px solid var(--rule); }
+.meta { margin: 0 0 14px; color: var(--mute); font-size: 14px; }
+h1 { font: 400 clamp(32px, 6vw, 50px)/1.05 var(--serif); margin: 0 0 14px; }
+.pr { margin: 0 0 6px; font-size: 17px; font-weight: 500; }
+.summary { margin: 0; max-width: 68ch; color: var(--ink); }
+
+.figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 26px 0 0; align-items: start; }
+.fig { padding: 14px 16px; border-radius: 10px; background: var(--tealsoft); }
+.fig b { display: block; font: 400 40px/1 var(--serif); }
+.fig span { font-size: 14px; color: var(--mute); }
+.fig.blocker { background: var(--redsoft); } .fig.blocker b { color: var(--red); }
+.fig.major { background: var(--ambersoft); } .fig.major b { color: var(--amber); }
+.funnel { grid-column: span 2; background: transparent; border: 1px solid var(--rule); }
+@media (max-width: 560px) { .funnel { grid-column: auto; } }
+.bar { display: grid; grid-template-columns: 9.5em minmax(0, 1fr) 2.5em; align-items: center; gap: 8px; font-size: 13px; color: var(--mute); margin: 3px 0; }
+.bar i { display: block; height: 8px; border-radius: 4px; background: var(--teal); min-width: 3px; }
+.bar em { font-style: normal; text-align: right; color: var(--ink); font-weight: 600; }
+
+h2.section { font: 400 26px/1.2 var(--serif); margin: 40px 0 14px; }
+.index { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--rule); }
+.index li { border-bottom: 1px solid var(--rule); }
+.index a { display: grid; grid-template-columns: 2em 6.5em minmax(0, 1fr); gap: 10px; padding: 10px 2px; text-decoration: none; color: var(--ink); align-items: baseline; }
+.index a:hover .t, .index a:focus-visible .t { text-decoration: underline; }
+.index .n { color: var(--mute); font-variant-numeric: tabular-nums; }
+.index .sev { justify-self: start; }
+.index .where { display: block; color: var(--mute); font: 13px var(--mono); overflow-wrap: anywhere; }
+@media (max-width: 560px) { .index a { grid-template-columns: 1.6em minmax(0, 1fr); } .index .sev { grid-column: 2; } .index .body { grid-column: 2; } }
+
+.sev { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 99px; white-space: nowrap; }
+.sev.blocker { background: var(--redsoft); color: var(--red); }
+.sev.major { background: var(--ambersoft); color: var(--amber); }
+.kind { font-size: 13px; color: var(--mute); }
+
+article { border-top: 1px solid var(--rule); padding: 30px 0 34px; }
+article .top { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 8px; }
+article .num { font: 400 22px/1 var(--serif); color: var(--mute); }
+article h3 { font: 600 21px/1.3 var(--sans); margin: 0 0 8px; }
+.loc { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 0 0 14px; font: 14px var(--mono); }
+.loc a, .loc span { overflow-wrap: anywhere; }
+pre.excerpt { margin: 0 0 20px; background: var(--code); border-radius: 8px; padding: 10px 0; overflow-x: auto; font: 13px/1.55 var(--mono); }
+pre.excerpt div { display: grid; grid-template-columns: 4em max-content; padding-right: 14px; }
+pre.excerpt .ln { color: var(--mute); text-align: right; padding-right: 14px; user-select: none; }
+pre.excerpt .hit { background: var(--hit); }
+.side-note { font: 12px var(--sans); color: var(--mute); margin: -14px 0 18px; }
+h4 { font: 600 13px/1.4 var(--sans); color: var(--teal); margin: 18px 0 6px; }
+ol.chain { margin: 0; padding-left: 1.4em; }
+ol.chain li { margin: 0 0 6px; padding-left: 4px; }
+dl.facts { display: grid; grid-template-columns: 6.5em minmax(0, 1fr); gap: 6px 14px; margin: 16px 0 0; }
+dl.facts dt { font-weight: 600; font-size: 14px; color: var(--mute); padding-top: 1px; }
+dl.facts dd { margin: 0; }
+@media (max-width: 560px) { dl.facts { grid-template-columns: minmax(0, 1fr); } dl.facts dd { margin-bottom: 8px; } }
+
+.comment { margin: 22px 0 0; border: 1px solid var(--teal); border-radius: 10px; overflow: hidden; }
+.comment .ch { background: var(--tealsoft); padding: 8px 14px; font-size: 13px; color: var(--mute); overflow-wrap: anywhere; }
+.comment .ch code { background: transparent; padding: 0; }
+.comment .ct { padding: 12px 14px 4px; margin: 0; white-space: pre-wrap; }
+.actions { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; padding: 8px 14px 12px; }
+button { font: 500 14px var(--sans); color: light-dark(#fff, #0d1416); background: var(--teal); border: 0; border-radius: 8px; padding: 0 16px; min-height: 40px; cursor: pointer; }
+button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid var(--teal); outline-offset: 2px; }
+.posted { display: inline-flex; gap: 8px; align-items: center; font-size: 14px; color: var(--mute); min-height: 40px; cursor: pointer; }
+.posted input { width: 18px; height: 18px; accent-color: var(--teal); }
+article.done { opacity: 0.62; }
+details.checked { margin: 14px 0 0; font-size: 14px; color: var(--mute); }
+details.checked summary { cursor: pointer; padding: 6px 0; }
+details.checked ul { margin: 4px 0 0; padding-left: 1.3em; }
+.raised { margin: 12px 0 0; font-size: 14px; padding: 8px 12px; border-radius: 8px; background: var(--ambersoft); }
+
+.empty { padding: 28px 0; font-size: 17px; }
+.coverage { font-size: 14px; color: var(--mute); padding-bottom: 60px; }
+.coverage dl { display: grid; grid-template-columns: 9em minmax(0, 1fr); gap: 6px 14px; margin: 0; }
+.coverage dt { font-weight: 600; }
+.coverage dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 560px) { .coverage dl { grid-template-columns: minmax(0, 1fr); } .coverage dd { margin-bottom: 8px; } }
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <p class="meta" id="meta">Pull request review</p>
+    <h1 id="verdict">Review</h1>
+    <p class="pr" id="pr"></p>
+    <p class="summary" id="summary"></p>
+    <div class="figures" id="figures"></div>
+  </div>
+</header>
+<main class="wrap">
+  <div id="list"></div>
+  <section class="coverage" id="coverage"></section>
+</main>
+<script type="application/json" id="data">__REVIEW_DATA__</script>
+<script>
+{
+  const D = JSON.parse(document.getElementById('data').textContent);
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const md = s => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  const KIND = { broken: 'Broken behavior', security: 'Security', performance: 'Performance', rule: 'Rule not followed', pattern: 'Codebase pattern' };
+  const SEV = { blocker: 'Must fix', major: 'Should fix' };
+  const LENS = {
+    'behavior-by-hunk': 'behavior, change by change',
+    'behavior-by-flow': 'behavior and performance, following real flows',
+    security: 'security',
+    conventions: 'written rules and established patterns'
+  };
+  const F = D.findings;
+  const count = s => F.filter(f => f.severity === s).length;
+  const where = f => `${f.file}:${f.line}${f.endLine && f.endLine !== f.line ? '-' + f.endLine : ''}`;
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  const store = {
+    get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+    set(k, v) { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch {} }
+  };
+
+  const target = D.pr ? `${D.repo} #${D.pr.number}` : `${D.repo} · ${D.branch}`;
+  document.getElementById('meta').textContent = `Pull request review · ${target} · ${D.date}`;
+  document.getElementById('verdict').textContent = F.length
+    ? `${plural(F.length, 'issue', 'issues')} to raise`
+    : 'Nothing to raise';
+  const state = D.pr ? [D.pr.isDraft ? 'draft' : '', D.pr.state && D.pr.state !== 'OPEN' ? D.pr.state.toLowerCase() : ''].filter(Boolean).join(', ') : '';
+  document.getElementById('pr').innerHTML = D.pr
+    ? `<a href="${esc(D.pr.url)}">${esc(D.pr.title)}</a>${D.pr.author ? ` <span class="kind">by ${esc(D.pr.author)}${state ? ' · ' + esc(state) : ''}</span>` : ''}`
+    : esc(D.branch);
+  document.getElementById('summary').innerHTML = md(D.summary);
+
+  const fu = D.funnel;
+  const pct = n => fu.candidates ? Math.max(0, Math.round(n / fu.candidates * 100)) : 0;
+  const funnelText = () => {
+    const raised = `${plural(fu.reviewers, 'reviewer', 'reviewers')} raised ${plural(fu.candidates, 'candidate', 'candidates')}`;
+    if (!fu.candidates) return raised + '.';
+    const outcomes = [[fu.refuted, 'refuted'], [fu.belowBar, 'below the bar'], [fu.confirmed, 'confirmed'], [fu.dropped, 'dropped while writing']]
+      .filter(([n]) => n).map(([n, what]) => `${n} ${what}`);
+    return `${raised}. After ${plural(fu.verifiers, 'verifier', 'verifiers')}: ${outcomes.join(', ')}.`;
+  };
+  const bars = [
+    ['Raised', fu.candidates],
+    ['Confirmed', fu.confirmed],
+    ['Reported', fu.reported]
+  ];
+  document.getElementById('figures').innerHTML = `
+    <div class="fig blocker"><b>${count('blocker')}</b><span>must fix</span></div>
+    <div class="fig major"><b>${count('major')}</b><span>should fix</span></div>
+    <div class="fig funnel">
+      ${bars.map(([label, n]) => `<div class="bar"><span>${label}</span><i style="width:${fu.candidates ? pct(n) : 0}%"></i><em>${n}</em></div>`).join('')}
+      <span>${funnelText()}</span>
+    </div>`;
+
+  const excerpt = f => `<pre class="excerpt" aria-label="Code at ${esc(where(f))}">${f.excerpt.map(l =>
+    `<div class="${l.hit ? 'hit' : ''}"><span class="ln">${l.n}</span><span>${esc(l.text) || ' '}</span></div>`).join('')}</pre>
+    ${f.side === 'old' ? '<p class="side-note">Lines removed by the pull request, as they were before it.</p>' : ''}`;
+
+  const card = f => {
+    const key = `peer-review:${D.store}:${f.key}`;
+    const done = store.get(key) === '1';
+    return `<article id="issue-${f.number}" class="${done ? 'done' : ''}">
+      <div class="top"><span class="num">${f.number}</span><span class="sev ${f.severity}">${SEV[f.severity]}</span><span class="kind">${KIND[f.kind]}</span></div>
+      <h3>${md(f.title)}</h3>
+      <p class="loc">${f.link ? `<a href="${esc(f.link)}">${esc(where(f))}</a>` : `<span>${esc(where(f))}</span>`}</p>
+      ${excerpt(f)}
+      <h4>The reasoning, step by step</h4>
+      <ol class="chain">${f.chain.map(s => `<li>${md(s)}</li>`).join('')}</ol>
+      <dl class="facts">
+        <dt>When</dt><dd>${md(f.trigger)}</dd>
+        <dt>Impact</dt><dd>${md(f.impact)}</dd>
+        <dt>Fix</dt><dd>${md(f.fix)}</dd>
+      </dl>
+      <div class="comment">
+        <div class="ch">Comment for <code>${esc(where(f))}</code></div>
+        <p class="ct">${md(f.comment)}</p>
+        <div class="actions">
+          <button type="button" data-copy="${f.number}">Copy comment</button>
+          ${f.link ? `<a href="${esc(f.link)}">Open the line on GitHub</a>` : ''}
+          <label class="posted"><input type="checkbox" id="posted-${f.number}" data-key="${esc(key)}" ${done ? 'checked' : ''}> Posted</label>
+        </div>
+      </div>
+      ${f.alreadyRaised ? `<p class="raised">Already raised${f.alreadyRaised.by ? ' by ' + esc(f.alreadyRaised.by) : ''}: <a href="${esc(f.alreadyRaised.url)}">see the comment</a>.</p>` : ''}
+      ${f.checked && f.checked.length ? `<details class="checked"><summary>What the verifier checked</summary><ul>${f.checked.map(c => `<li>${md(c)}</li>`).join('')}</ul></details>` : ''}
+    </article>`;
+  };
+
+  document.getElementById('list').innerHTML = F.length
+    ? `<h2 class="section">Issues</h2>
+       <ol class="index">${F.map(f => `<li><a href="#issue-${f.number}"><span class="n">${f.number}</span><span class="sev ${f.severity}">${SEV[f.severity]}</span><span class="body"><span class="t">${md(f.title)}</span><span class="where">${esc(where(f))}</span></span></a></li>`).join('')}</ol>
+       ${F.map(card).join('')}`
+    : `<p class="empty">No candidate cleared the bar: nothing here is worth a comment on this pull request.</p>`;
+
+  const c = D.coverage;
+  document.getElementById('coverage').innerHTML = `
+    <h2 class="section">What was reviewed</h2>
+    <dl>
+      <dt>Diff</dt><dd>${esc(D.base)} <code>${esc(D.baseSha)}</code> to <code>${esc(D.headSha)}</code>, ${plural(c.commits, 'commit', 'commits')}</dd>
+      <dt>Files</dt><dd>${plural(c.files, 'changed file', 'changed files')}${c.setAsideCount ? `, ${c.setAsideCount} set aside (${esc(c.setAside.join(', '))})` : ''}, read in ${plural(c.slices, 'slice', 'slices')}</dd>
+      <dt>Lenses</dt><dd>${c.lenses.map(l => esc(LENS[l] || l)).join('; ')}, each with its own reviewer per slice</dd>
+      <dt>Written rules</dt><dd>${c.rules.length ? c.rules.map(r => `<code>${esc(r)}</code>`).join(', ') : 'none found in the repository'}</dd>
+      <dt>Verification</dt><dd>Each candidate was checked against the code by a separate verifier, which tried to refute it.</dd>
+    </dl>`;
+
+  const comments = Object.fromEntries(F.map(f => [String(f.number), f.comment]));
+  document.addEventListener('click', async e => {
+    const b = e.target.closest('button[data-copy]');
+    if (!b) return;
+    const label = b.textContent;
+    try {
+      await navigator.clipboard.writeText(comments[b.dataset.copy]);
+      b.textContent = 'Copied';
+    } catch {
+      const p = b.closest('.comment').querySelector('.ct');
+      const r = document.createRange();
+      r.selectNodeContents(p);
+      const s = getSelection();
+      s.removeAllRanges();
+      s.addRange(r);
+      b.textContent = 'Selected: copy it';
+    }
+    setTimeout(() => { b.textContent = label; }, 1600);
+  });
+  document.addEventListener('change', e => {
+    const box = e.target.closest('input[data-key]');
+    if (!box) return;
+    store.set(box.dataset.key, box.checked ? '1' : '');
+    box.closest('article').classList.toggle('done', box.checked);
+  });
+}
+</script>
+</body>
+</html>
