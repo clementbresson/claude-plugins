@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__REVIEW_TITLE__</title>
+<meta name="claude:search" content="A report of repeated code review rounds on a branch, each followed by fixes, until a round finds nothing new. A bar per round shows the issues confirmed shrinking or not, then each round lists its issues and what was done about them. When the rounds did not converge, it explains why and what to improve in the codebase. Ends with where the time went. Similar to a code audit log or a convergence report.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Libre+Caslon+Text:wght@400;700&family=Inter:wght@400;500;600&display=swap">
+<style>
+/* peer-review's page family: the verdict as the headline, one bar per round as the picture,
+   then the reasons, what is left for the reader, each round's issues, and the time. */
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#ffffff, #0d1416);
+  --ink: light-dark(#14161a, #e4eaeb);
+  --mute: light-dark(#5a6068, #95a3a5);
+  --rule: light-dark(#e2e5e8, #223033);
+  --teal: light-dark(#0b5d63, #63c3c8);
+  --tealsoft: light-dark(#e9f3f3, #12262a);
+  --red: light-dark(#b42318, #ff8b7e);
+  --redsoft: light-dark(#fdeeec, #2c1715);
+  --amber: light-dark(#8a5200, #f2b45c);
+  --ambersoft: light-dark(#fdf2e0, #2a2112);
+  --code: light-dark(#f5f6f7, #0f1c1f);
+  --serif: "Libre Caslon Text", Georgia, "Times New Roman", serif;
+  --sans: Inter, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+:root[data-theme=light] { color-scheme: light; }
+:root[data-theme=dark] { color-scheme: dark; }
+* { box-sizing: border-box; min-width: 0; }
+html { scroll-padding-top: 24px; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.6 var(--sans); overflow-x: clip; }
+a { color: var(--teal); }
+code { font: 0.88em var(--mono); background: var(--code); padding: 0 3px; border-radius: 4px; overflow-wrap: anywhere; }
+.wrap { max-width: 900px; margin: 0 auto; padding: 0 max(20px, env(safe-area-inset-left, 0px)); }
+
+header { border-top: 6px solid var(--teal); padding: 36px 0 28px; border-bottom: 1px solid var(--rule); }
+.meta { margin: 0 0 14px; color: var(--mute); font-size: 14px; }
+h1 { font: 400 clamp(32px, 6vw, 50px)/1.05 var(--serif); margin: 0 0 14px; }
+.pr { margin: 0 0 6px; font-size: 17px; font-weight: 500; }
+.summary { margin: 0; max-width: 68ch; }
+
+.chart { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 14px; margin: 30px 0 0; }
+.col { display: grid; grid-template-rows: 170px auto; }
+.col .well { display: flex; flex-direction: column; justify-content: flex-end; border-bottom: 2px solid var(--rule); }
+.col .v { font: 400 30px/1 var(--serif); margin-bottom: 6px; }
+.col .b { width: min(72px, 100%); border-radius: 6px 6px 0 0; background: var(--amber); min-height: 4px; }
+.col.clean .b { background: var(--teal); }
+.col.clean .v { color: var(--teal); }
+.col .lab { padding-top: 8px; font-size: 14px; }
+.col .lab span { display: block; color: var(--mute); font-size: 13px; }
+
+.figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 26px 0 0; }
+.fig { padding: 14px 16px; border-radius: 10px; background: var(--tealsoft); }
+.fig b { display: block; font: 400 36px/1 var(--serif); }
+.fig span { font-size: 14px; color: var(--mute); }
+.fig.left { background: var(--ambersoft); } .fig.left b { color: var(--amber); }
+
+h2.section { font: 400 26px/1.2 var(--serif); margin: 44px 0 14px; }
+h3.round { font: 600 19px/1.3 var(--sans); margin: 30px 0 4px; }
+.stats { margin: 0 0 12px; color: var(--mute); font-size: 14px; }
+
+.verdict { font-size: 17px; max-width: 68ch; }
+.cause { border-left: 4px solid var(--amber); padding: 4px 0 4px 16px; margin: 22px 0; }
+.cause h3 { font: 600 18px/1.35 var(--sans); margin: 4px 0 6px; }
+.cause p { margin: 6px 0; }
+.cause .do { background: var(--tealsoft); border-radius: 8px; padding: 10px 14px; margin: 10px 0 6px; }
+.cause .do b { color: var(--teal); }
+.kind { font-size: 14px; font-weight: 400; color: var(--mute); }
+.tags { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; font-size: 13px; color: var(--mute); }
+.tag { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 99px; white-space: nowrap; background: var(--code); color: var(--mute); }
+.tag.blocker, .tag.wrong { background: var(--redsoft); color: var(--red); }
+.tag.major, .tag.needs-decision { background: var(--ambersoft); color: var(--amber); }
+.tag.fixed { background: var(--tealsoft); color: var(--teal); }
+
+.finding { border-top: 1px solid var(--rule); padding: 14px 0; }
+.finding h4 { font: 600 16px/1.4 var(--sans); margin: 6px 0 2px; }
+.finding .where { font: 13px var(--mono); color: var(--mute); overflow-wrap: anywhere; margin: 0 0 6px; }
+.finding .done { margin: 6px 0 0; }
+.finding .done b { font-weight: 600; }
+details { margin: 8px 0 0; font-size: 15px; }
+details summary { cursor: pointer; color: var(--teal); min-height: 32px; display: flex; align-items: center; }
+details ol { margin: 6px 0; padding-left: 1.4em; }
+details ol li { margin: 0 0 4px; }
+dl.facts { display: grid; grid-template-columns: 6.5em minmax(0, 1fr); gap: 6px 14px; margin: 10px 0 0; }
+dl.facts dt { font-weight: 600; font-size: 14px; color: var(--mute); }
+dl.facts dd { margin: 0; }
+@media (max-width: 560px) { dl.facts { grid-template-columns: minmax(0, 1fr); } dl.facts dd { margin-bottom: 8px; } }
+.files { list-style: none; padding: 0; margin: 10px 0 0; font: 13px var(--mono); color: var(--mute); }
+.files li { overflow-wrap: anywhere; }
+.files .add { color: var(--teal); } .files .del { color: var(--red); }
+
+.share { margin: 0 0 20px; }
+.bar { display: grid; grid-template-columns: 6em minmax(0, 1fr) 6.5em; align-items: center; gap: 10px; font-size: 14px; margin: 4px 0; }
+.bar i { display: block; height: 10px; border-radius: 5px; background: var(--teal); min-width: 3px; }
+.bar em { font-style: normal; text-align: right; font-variant-numeric: tabular-nums; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; font-variant-numeric: tabular-nums; }
+th, td { padding: 7px 10px; border-bottom: 1px solid var(--rule); text-align: right; white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--mute); font-weight: 600; }
+.agents { font-size: 14px; color: var(--mute); margin: 10px 0 0; padding-left: 1.2em; }
+
+.coverage { font-size: 14px; color: var(--mute); padding-bottom: 60px; }
+.coverage dl { display: grid; grid-template-columns: 9em minmax(0, 1fr); gap: 6px 14px; margin: 0; }
+.coverage dt { font-weight: 600; }
+.coverage dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 560px) { .coverage dl { grid-template-columns: minmax(0, 1fr); } .coverage dd { margin-bottom: 8px; } .chart { gap: 8px; } }
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <p class="meta" id="meta">Self-review</p>
+    <h1 id="verdict">Self-review</h1>
+    <p class="pr" id="pr"></p>
+    <p class="summary" id="summary"></p>
+    <div class="chart" id="chart" role="img"></div>
+    <div class="figures" id="figures"></div>
+  </div>
+</header>
+<main class="wrap">
+  <section id="analysis"></section>
+  <section id="left"></section>
+  <section id="rounds"></section>
+  <section id="hot"></section>
+  <section id="time"></section>
+  <section class="coverage" id="coverage"></section>
+</main>
+<script type="application/json" id="data">__REVIEW_DATA__</script>
+<script>
+{
+  const D = JSON.parse(document.getElementById('data').textContent);
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const md = s => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  const dur = s => s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m${String(s % 60).padStart(2, '0')}s` : `${Math.floor(s / 3600)}h${String(Math.floor(s % 3600 / 60)).padStart(2, '0')}m`;
+  const KIND = { broken: 'Broken behavior', security: 'Security', performance: 'Performance', rule: 'Rule not followed', pattern: 'Codebase pattern' };
+  const SEV = { blocker: 'Must fix', major: 'Should fix' };
+  const STATUS = { fixed: 'Fixed', 'needs-decision': 'Needs your decision', wrong: 'Judged wrong' };
+  const CAUSE = {
+    'unclear-rule': 'Unclear rule', 'conflicting-patterns': 'Conflicting patterns', 'tech-debt': 'Technical debt',
+    'missing-knowledge': 'Intended behavior not written down', 'too-large': 'Change too large',
+    'fix-quality': 'Fixes that missed', 'review-noise': 'Inconsistent review', 'open-decision': 'Open decision', other: 'Other'
+  };
+  const OWNER = { codebase: 'in the codebase', process: 'in the review process' };
+  const PHASES = ['prepare', 'review', 'group', 'verify', 'fix'];
+  const R = D.rounds;
+  const all = R.flatMap(r => r.findings.map(f => ({ ...f, round: r.n })));
+  const where = f => `${f.file}:${f.line}${f.endLine && f.endLine !== f.line ? '-' + f.endLine : ''}`;
+
+  document.getElementById('meta').textContent = `Self-review · ${D.repo} · ${D.branch} · ${D.date}`;
+  document.getElementById('verdict').textContent = D.status === 'converged'
+    ? `Converged in ${plural(R.length, 'round', 'rounds')}`
+    : `No convergence in ${plural(R.length, 'round', 'rounds')}`;
+  document.getElementById('pr').innerHTML = (D.pr
+    ? `<a href="${esc(D.pr.url)}">#${esc(D.pr.number)} ${esc(D.pr.title)}</a>`
+    : esc(D.branch)) + ` <span class="kind">against ${esc(D.base)}</span>`;
+  document.getElementById('summary').innerHTML = md(D.summary);
+
+  // A round's new issues: all it confirmed but repeats of issues already left unfixed. Zero is convergence.
+  const byRef = Object.fromEntries(all.map(f => [f.ref, f]));
+  const repeat = f => f.status !== 'fixed' && byRef[f.sameAs] && byRef[f.sameAs].status !== 'fixed';
+  const fresh = r => r.findings.filter(f => !repeat(f)).length;
+  const max = Math.max(1, ...R.map(fresh));
+  const chart = document.getElementById('chart');
+  chart.style.setProperty('--n', Math.max(R.length, 3));
+  chart.setAttribute('aria-label', 'New issues confirmed per round: ' + R.map(r => `round ${r.n}, ${fresh(r)}`).join('; '));
+  chart.innerHTML = R.map(r => {
+    const n = fresh(r), again = r.findings.length - n;
+    return `<div class="col ${r.converged ? 'clean' : ''}">
+      <div class="well"><span class="v">${n}</span><i class="b" style="height:${Math.round(n / max * 120)}px"></i></div>
+      <div class="lab">Round ${r.n}<span>${r.converged ? 'nothing new' : `${plural(n, 'new issue', 'new issues')} of ${r.candidates} raised`}${again ? `, ${again} already left for you` : ''}</span></div>
+    </div>`;
+  }).join('');
+
+  const fixed = all.filter(f => f.status === 'fixed').length;
+  // An issue left unfixed and raised again counts once: under its first appearance.
+  const repeated = new Set(all.map(f => f.sameAs).filter(Boolean));
+  const roots = all.filter(f => f.status !== 'fixed' && !repeat(f));
+  const again = ref => all.filter(f => f.sameAs === ref).map(f => f.round);
+  document.getElementById('figures').innerHTML = `
+    <div class="fig"><b>${fixed}</b><span>${fixed === 1 ? 'issue fixed' : 'issues fixed'}</span></div>
+    <div class="fig left"><b>${roots.length}</b><span>left for you</span></div>
+    <div class="fig"><b>${dur(D.time.total)}</b><span>in all, to this page</span></div>`;
+
+  const card = f => `<div class="finding" id="${esc(f.ref)}">
+    <div class="tags"><span class="tag ${esc(f.status)}">${STATUS[f.status]}</span><span class="tag ${esc(f.severity)}">${SEV[f.severity] || esc(f.severity)}</span>${esc(KIND[f.kind] || f.kind)} · ${esc(f.ref)}
+      ${f.writtenByFixOf ? `<span class="tag">on a fix of round ${f.writtenByFixOf}</span>` : ''}
+      ${f.sameAs ? `<span class="tag">same as <a href="#${esc(f.sameAs)}">${esc(f.sameAs)}</a></span>` : ''}
+      ${repeated.has(f.ref) && f.status !== 'fixed' ? `<span class="tag">raised again in round ${again(f.ref).join(', ')}</span>` : ''}</div>
+    <h4>${md(f.title)}</h4>
+    <p class="where">${esc(where(f))}</p>
+    <p class="done"><b>${f.status === 'fixed' ? 'Done' : 'Why not fixed'}:</b> ${md(f.note)}</p>
+    <details><summary>The reasoning, step by step</summary>
+      <ol>${(f.chain || []).map(s => `<li>${md(s)}</li>`).join('')}</ol>
+      <dl class="facts"><dt>When</dt><dd>${md(f.trigger)}</dd><dt>Impact</dt><dd>${md(f.impact)}</dd><dt>Fix asked</dt><dd>${md(f.fix)}</dd><dt>Verifier</dt><dd>${md(f.reason)}</dd></dl>
+    </details>
+  </div>`;
+
+  if (D.analysis) {
+    const A = D.analysis;
+    document.getElementById('analysis').innerHTML = `<h2 class="section">Why it did not converge</h2>
+      <p class="verdict">${md(A.verdict)}</p>
+      ${A.causes.map(c => `<div class="cause">
+        <div class="tags"><span class="tag">${esc(CAUSE[c.cause] || c.cause)}</span>${esc(OWNER[c.owner] || c.owner)}</div>
+        <h3>${md(c.title)}</h3>
+        <p>${md(c.explanation)}</p>
+        <p class="do"><b>To improve:</b> ${md(c.improvement)}</p>
+        <div class="tags">Seen in ${c.evidence.map(r => `<a href="#${esc(r)}">${esc(r)}</a>`).join(', ')}${(c.where || []).length ? ' · ' + c.where.map(w => `<code>${esc(w)}</code>`).join(', ') : ''}</div>
+      </div>`).join('')}`;
+  }
+
+  if (roots.length) {
+    document.getElementById('left').innerHTML = `<h2 class="section">Left for you</h2>
+      <p class="stats">Confirmed by a verifier, but not fixed by the run: decide each one, or check why it was judged wrong.</p>
+      ${roots.map(f => `<p><a href="#${esc(f.ref)}">${md(f.title)}</a> <span class="tags">${STATUS[f.status]} · ${esc(where(f))}</span></p>`).join('')}`;
+  }
+
+  document.getElementById('rounds').innerHTML = `<h2 class="section">Round by round</h2>` + R.map(r => {
+    const o = r.outcomes || {};
+    const head = `${plural(r.reviewers, 'reviewer', 'reviewers')} raised ${plural(r.candidates, 'candidate', 'candidates')}; `
+      + `${plural(r.verifiers, 'verifier', 'verifiers')}: ${o.confirmed || 0} confirmed, ${o.refuted || 0} refuted, ${o['below-bar'] || 0} below the bar.`;
+    const files = (r.changed || []).length
+      ? `<details><summary>${plural(r.changed.length, 'file', 'files')} changed by this round's fixes</summary><ul class="files">${r.changed.map(c => `<li>${esc(c.path)} <span class="add">+${c.added}</span> <span class="del">−${c.deleted}</span></li>`).join('')}</ul></details>`
+      : '';
+    return `<h3 class="round">Round ${r.n}${r.converged ? ' · nothing new' : ''}</h3>
+      <p class="stats">${head}</p>
+      ${r.findings.map(card).join('')}${files}`;
+  }).join('');
+
+  if (D.hotFiles.length) {
+    document.getElementById('hot').innerHTML = `<h2 class="section">Files fixed in several rounds</h2>
+      <ul class="files">${D.hotFiles.map(h => `<li>${esc(h.path)} · rounds ${h.rounds.join(', ')}</li>`).join('')}</ul>`;
+  }
+
+  const T = D.time;
+  const share = Object.entries(T.byPhase).sort((a, b) => b[1] - a[1]);
+  const top = Math.max(1, ...share.map(([, s]) => s));
+  const agentLine = (a, one, many) => a ? `${plural(a.count, one, many)}, half done by ${dur(a.half)}, last (${esc(a.lastName)}) at ${dur(a.last)}` : '';
+  document.getElementById('time').innerHTML = `<h2 class="section">Where the time went</h2>
+    <div class="share">${share.map(([p, s]) => `<div class="bar"><span>${esc(p)}</span><i style="width:${Math.round(s / top * 100)}%"></i><em>${dur(s)} · ${Math.round(s / Math.max(1, T.total) * 100)}%</em></div>`).join('')}</div>
+    <div class="scroll"><table>
+      <thead><tr><th>Round</th>${PHASES.map(p => `<th>${p}</th>`).join('')}<th>total</th></tr></thead>
+      <tbody>${Object.entries(T.rounds).map(([n, p]) => `<tr><td>${n}</td>${PHASES.map(x => `<td>${p[x] != null ? dur(p[x]) : '–'}</td>`).join('')}<td>${dur(Object.values(p).reduce((a, b) => a + b, 0))}</td></tr>`).join('')}</tbody>
+    </table></div>
+    <ul class="agents">${R.map(r => {
+      const a = r.agents || {};
+      const parts = [agentLine(a.review, 'reviewer', 'reviewers'), agentLine(a.verify, 'verifier', 'verifiers')].filter(Boolean);
+      return parts.length ? `<li>Round ${r.n}: ${parts.join('; ')}</li>` : '';
+    }).join('')}</ul>
+    ${Object.keys(T.after).length ? `<p class="stats">After the rounds: ${Object.entries(T.after).map(([p, s]) => `${esc(p)} ${dur(s)}`).join(', ')}, up to this page.</p>` : ''}`;
+
+  const c = D.coverage;
+  if (c) {
+    document.getElementById('coverage').innerHTML = `<h2 class="section">What was reviewed</h2>
+      <dl>
+        <dt>Diff</dt><dd>${esc(D.base)} <code>${esc(D.baseSha)}</code> to the working tree, uncommitted changes included, ${plural(c.commits, 'commit', 'commits')}</dd>
+        <dt>Files</dt><dd>${plural(c.files, 'changed file', 'changed files')} in the last round${c.setAsideCount ? `, ${c.setAsideCount} set aside (${esc(c.setAside.join(', '))})` : ''}, read in ${plural(c.slices, 'slice', 'slices')}</dd>
+        <dt>Each round</dt><dd>${c.lenses.length} lenses per slice, each with its own reviewer, then one verifier per candidate, trying to refute it. Reviewers and verifiers were new in every round and were not told which round it was or what had been fixed.</dd>
+        <dt>Written rules</dt><dd>${c.rules.length ? c.rules.map(r => `<code>${esc(r)}</code>`).join(', ') : 'none found in the repository'}</dd>
+        <dt>Converged</dt><dd>A round converges when it confirms no issue, or only issues already left unfixed in an earlier round, and the code did not change during it.</dd>
+      </dl>`;
+  }
+}
+</script>
+</body>
+</html>

@@ -46,8 +46,10 @@ mean several reviewers reported what looks like the same issue: judge them toget
 5. **Check the location**: `line` must be a line of the diff on its `side`, where a comment can
    go. When the damage is in unchanged code, move the finding to the changed line that causes it.
 
-Settle how a language or library behaves by reading its documentation or installed source, or
-by running a tiny standalone snippet. The repository's own code, tests and scripts stay
+Settle how a language or library behaves by reading its documentation or its installed source
+in the main checkout (the `root`), or by running a tiny standalone snippet. The main checkout
+serves only for that: the code under review is the worktree's, and the main checkout's own
+files and state may differ from it. The repository's own code, tests and scripts stay
 unexecuted, and nothing in the worktree, the repository or the remote changes. Do not start
 subagents.
 

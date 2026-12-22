@@ -74,6 +74,10 @@ Done when every candidate is in exactly one group. With no candidates at all, go
 
 ## Step 4 — Verify
 
+```bash
+SCRIPT phase WS verify
+```
+
 For each group, start a `general-purpose` subagent in the background, under the same limit:
 
 > Read REF/verifier.md and follow it. Workspace: WS. Candidates: C3, C8. Write your verdict
@@ -85,6 +89,10 @@ your opinion of them.
 Done when every group has a verdict file.
 
 ## Step 5 — Write the review
+
+```bash
+SCRIPT phase WS write
+```
 
 Write `WS/review.json`. Each confirmed verdict becomes a finding:
 
@@ -170,11 +178,13 @@ Then remove the worktree:
 SCRIPT cleanup WS
 ```
 
-The workspace keeps its JSON files and the page, so follow-up questions can be answered from
-them. The next review of the same target replaces it.
+It also prints where the time went: each phase, its share, and when the reviewers and
+verifiers finished. The workspace keeps its JSON files, the page and `timings.json`, so
+follow-up questions can be answered from them. The next review of the same target replaces it.
 
 ## Step 8 — Hand over
 
 Reply with the link and the verdict, then one line per finding: severity, title, `file:line`.
-End with the funnel: how many reviewers, candidates raised, confirmed, and reported. The user
-posts the comments they choose: everything here stays local.
+Then the funnel: how many reviewers, candidates raised, confirmed, and reported. End with the
+time lines `cleanup` printed, unchanged, in a code block. The user posts the comments they
+choose: everything here stays local.

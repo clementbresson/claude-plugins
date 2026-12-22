@@ -7,6 +7,7 @@ so every skill is called as `/clementbresson:<skill>`.
 |---|---|
 | [`/clementbresson:pr-review`](#pr-review) | Turns a pull request into a logical reading order |
 | [`/clementbresson:peer-review`](#peer-review) | Reviews a pull request: only verified issues, each with a comment ready to post |
+| [`/clementbresson:self-review`](#self-review) | Reviews and fixes your own branch, round after round, until a blind review finds nothing new |
 | [`/clementbresson:branch-tour`](#branch-tour) | Teaches a finished branch top-down: big picture, map, then every diff |
 | [`/clementbresson:demo-video`](#demo-video) | Records a captioned demo video of a local web app |
 | [`/clementbresson:ddd-map`](#ddd-map) | Maps a codebase's domain (DDD) as an interactive page |
@@ -125,6 +126,10 @@ Comments are written in the language you ask for, in the request or in your
 in the language you write in. Nothing is posted to GitHub: you post the comments you
 choose.
 
+At the end you also get where the time went: each phase (prepare, review, group, verify,
+write, build, publish) with its share, and when the reviewers and verifiers finished,
+including the slowest one.
+
 The PR is checked out in a separate worktree under a locally ignored `.peer-review/`
 folder, so your checkout is never touched. Line positions, code excerpts and links
 come from git, and the build refuses a finding no verifier confirmed, a confirmed
@@ -147,6 +152,54 @@ issue left out, or a comment on a line outside the diff.
 
 To always get the comments in one language, add a line to your `~/.claude/CLAUDE.md`
 such as « Write pull request review comments in French. »
+
+---
+
+## self-review
+
+Ask « self-review my branch » before opening a pull request. It reviews your work the
+way [peer-review](#peer-review) would, fixes everything it confirms, and does it again,
+until a full review finds nothing new:
+
+1. **Rounds.** Each round runs peer-review's reviewers and verifiers, with the same
+   lenses and the same bar, on your working tree, uncommitted changes included. Then it
+   fixes every confirmed issue in your checkout, the codebase's existing way. Up to five
+   rounds.
+2. **Blind reviewers.** No reviewer or verifier learns which round it is, or what was
+   fixed. Every round's workspace has the same path and is rebuilt from nothing, and it
+   holds a single commit with the code as it stands, so a fix looks like any other line.
+   Knowing the code was already reviewed would make them find less, and the run would
+   seem to converge when the code had not.
+3. **Convergence.** The run stops when a round confirms nothing new and changes no code.
+   Each round's findings are checked with `git blame` against the earlier rounds' fixes,
+   so you see which issues the fixes themselves caused.
+4. **When it does not converge.** Code that keeps producing new issues is a smell. An
+   analyst agent reads the run's history and names the causes: a rule that reads two
+   ways, two patterns that each look right, a tangled module, intended behavior nobody
+   wrote down, fixes that missed. Each cause comes with its evidence and what to change
+   in the codebase.
+5. **A page and the time.** The run is published as a private claude.ai artifact: one
+   bar per round, what is left for you to decide, each round's issues and fixes, the
+   analysis, and where the time went, by round and by phase.
+
+Nothing is committed: you review the fixes with `git diff`. Don't edit the checkout
+while it runs. A round costs as much as a peer-review, so a five-round run costs up to
+five times that.
+
+### Requirements
+
+- Python 3 and git
+- peer-review, which ships in the same plugin
+- [GitHub CLI](https://cli.github.com), optional: with a pull request open for the
+  branch, its description and discussion give the reviewers the intent
+- Claude Code with artifacts enabled (claude.ai login), to publish the page
+
+### Usage
+
+```
+/clementbresson:self-review               # against the PR's base, or the default branch
+/clementbresson:self-review develop       # against another base
+```
 
 ---
 

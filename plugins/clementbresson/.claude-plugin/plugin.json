@@ -1,13 +1,13 @@
 {
   "name": "clementbresson",
   "displayName": "Clément Bresson",
-  "version": "0.14.0",
-  "description": "Clément Bresson's skills: PR reading order (pr-review), verified PR reviews with comments ready to post (peer-review), top-down walkthroughs of a finished branch (branch-tour), demo videos of a local web app (demo-video), domain maps of a codebase (ddd-map), a repo-local backlog (backlog), supervised Orca workers for new tasks (orca-new-task) and one-step landing and cleanup of their worktrees (orca-finish-task)",
+  "version": "0.15.0",
+  "description": "Clément Bresson's skills: PR reading order (pr-review), verified PR reviews with comments ready to post (peer-review), review-and-fix rounds on your own branch until it converges (self-review), top-down walkthroughs of a finished branch (branch-tour), demo videos of a local web app (demo-video), domain maps of a codebase (ddd-map), a repo-local backlog (backlog), supervised Orca workers for new tasks (orca-new-task) and one-step landing and cleanup of their worktrees (orca-finish-task)",
   "author": {
     "name": "Clément Bresson",
     "url": "https://clementbresson.com"
   },
   "repository": "https://github.com/clementbresson/claude-plugins",
   "license": "MIT",
-  "keywords": ["github", "git", "code-review", "pull-request", "diff", "walkthrough", "artifact", "demo", "video", "playwright", "ddd", "domain-driven-design", "architecture", "backlog", "todos", "orca", "orchestration", "worktree"]
+  "keywords": ["github", "git", "code-review", "pull-request", "self-review", "diff", "walkthrough", "artifact", "demo", "video", "playwright", "ddd", "domain-driven-design", "architecture", "backlog", "todos", "orca", "orchestration", "worktree"]
 }

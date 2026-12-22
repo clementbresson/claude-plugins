@@ -31,7 +31,9 @@ Your prompt gives the workspace `WS`, your lens, your slice and the file to writ
   An issue you meet outside your slice is still reported.
 - **Dependencies** are not installed in the worktree. To check a library's behavior, read its
   installed source in the main checkout (the `root` in context.json) or its documentation.
-  Other folders on the machine are someone else's work and stay closed.
+  The main checkout serves only for that: the code under review is the worktree's, and the
+  main checkout's own files and state may differ from it. Other folders on the machine are
+  someone else's work and stay closed.
 - **Read-only.** Settle how a language or library behaves with a tiny standalone snippet. The
   repository's own code, tests and scripts stay unexecuted: they can reach databases, networks
   and services. Change nothing in the worktree, the repository or the remote. Do not start

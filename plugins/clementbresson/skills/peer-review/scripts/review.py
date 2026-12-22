@@ -4,14 +4,22 @@ found, and render the verified findings as one page.
 
   review.py prepare [TARGET] [--base REF]  TARGET: PR number, PR URL or branch; none = this branch
   review.py candidates WS                   gather the reviewers' findings into WS/candidates.json
+  review.py phase WS NAME                   note that a phase begins (verify, write)
   review.py build WS                        check WS/review.json and the verdicts, write WS/review.html
-  review.py cleanup WS                      remove the review worktree (the findings stay)
+  review.py cleanup WS                      remove the review worktree (the findings stay), print the time
 
 The code under review is checked out, detached, in WS/code: a git worktree at the PR
 head, so reviewers read exactly what would merge and the user's checkout is never
 touched. Line positions, code excerpts and links always come from git, never from
 the model. `build` refuses a finding that no verifier confirmed, a confirmed issue
 that the review leaves out, and a comment placed on a line outside the diff.
+
+Each command notes in WS/timings.json the phase it begins, and `phase` notes the ones no
+command begins. `cleanup` prints how long each phase took, and when the reviewers and
+verifiers finished, from the times their files were written.
+
+self-review imports this module: it runs the same review on the working tree, round
+after round.
 """
 
 import argparse
@@ -27,7 +35,6 @@ import sys
 from pathlib import Path
 
 TEMPLATE = Path(__file__).resolve().parent.parent / "template" / "review.html"
-EXCLUDE_LINE = "/.peer-review/"
 LENSES = ("behavior-by-hunk", "behavior-by-flow", "security", "conventions")
 KINDS = ("broken", "security", "performance", "rule", "pattern")
 SEVERITIES = ("blocker", "major")
@@ -39,6 +46,9 @@ COMMENT_MAX = 600
 EXCERPT_AROUND = 3
 EXCERPT_MAX = 24
 CANDIDATE_FIELDS = ("kind", "severity", "title", "file", "line", "chain", "trigger", "impact", "fix")
+TIMINGS = "timings.json"
+PHASES = ("prepare", "review", "group", "verify", "write", "build", "publish")
+DONE = "done"
 
 NOISE_PATTERNS = [
     (r"(^|/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|Cargo\.lock|"
@@ -112,26 +122,32 @@ def repo_root():
     return Path(top)
 
 
-def workspace_base(root):
-    """`.peer-review/` in the main checkout, hidden from git through info/exclude."""
+def workspace_base(root, folder=".peer-review"):
+    """A folder in the main checkout (`.peer-review/` by default), hidden from git through info/exclude."""
     common = (root / git("rev-parse", "--git-common-dir", cwd=root).strip()).resolve()
-    base = (common.parent if common.name == ".git" else root) / ".peer-review"
+    base = (common.parent if common.name == ".git" else root) / folder
     exclude = common / "info" / "exclude"
     current = exclude.read_text() if exclude.exists() else ""
-    if EXCLUDE_LINE not in current.splitlines():
+    line = f"/{folder}/"
+    if line not in current.splitlines():
         exclude.parent.mkdir(exist_ok=True)
         with exclude.open("a") as f:
-            f.write(("\n" if current and not current.endswith("\n") else "") + EXCLUDE_LINE + "\n")
+            f.write(("\n" if current and not current.endswith("\n") else "") + line + "\n")
     return base
 
 
-def remove_workspace(ws, root):
+def remove_worktree(ws, root):
     code = ws / "code"
     if code.exists():
         git("worktree", "remove", "--force", str(code), cwd=root, ok=(0, 128))
+        shutil.rmtree(code, ignore_errors=True)
+    git("worktree", "prune", cwd=root, ok=(0, 128))
+
+
+def remove_workspace(ws, root):
+    remove_worktree(ws, root)
     if ws.exists():
         shutil.rmtree(ws)
-    git("worktree", "prune", cwd=root, ok=(0, 128))
     if ws.parent.name == ".peer-review" and ws.parent.exists() and not any(ws.parent.iterdir()):
         ws.parent.rmdir()
 
@@ -140,6 +156,88 @@ def load_workspace(path):
     ws = Path(path).resolve()
     ctx = read_json(ws / "context.json", "workspace context (run `prepare` first)")
     return ws, ctx
+
+
+# ---------------------------------------------------------------- time
+
+def now():
+    return datetime.datetime.now().astimezone()
+
+
+def load_marks(folder):
+    path = Path(folder) / TIMINGS
+    return json.loads(path.read_text()) if path.exists() else []
+
+
+def mark(folder, phase, round_number=None, at=None):
+    """Note in FOLDER/timings.json that PHASE begins. A phase already under way keeps its start."""
+    marks = load_marks(folder)
+    if marks and marks[-1]["phase"] == phase and marks[-1].get("round") == round_number:
+        return
+    entry = {"phase": phase, "at": (at or now()).isoformat(timespec="seconds")}
+    if round_number is not None:
+        entry["round"] = round_number
+    write_json(Path(folder) / TIMINGS, marks + [entry])
+
+
+def phase_spans(marks):
+    """Each phase with its start and length: it lasts until the next mark, and the last one
+    until `done` or, while the work goes on, until now."""
+    spans = []
+    for i, m in enumerate(marks):
+        if m["phase"] == DONE:
+            break
+        start = datetime.datetime.fromisoformat(m["at"])
+        end = datetime.datetime.fromisoformat(marks[i + 1]["at"]) if i + 1 < len(marks) else now()
+        spans.append({"phase": m["phase"], "round": m.get("round"), "start": start,
+                      "seconds": max(0, round((end - start).total_seconds()))})
+    return spans
+
+
+def phase_start(spans, phase, round_number=None):
+    return next((s["start"] for s in spans if s["phase"] == phase and s["round"] == round_number), None)
+
+
+def agent_finishes(paths, start):
+    """How long after START each agent's output file was last written, soonest first."""
+    if start is None:
+        return []
+    return sorted(((p.stem, max(0, round(p.stat().st_mtime - start.timestamp()))) for p in paths),
+                  key=lambda item: item[1])
+
+
+def agent_summary(finishes):
+    """How many agents, when half of them were done, and which one finished last."""
+    if not finishes:
+        return None
+    return {"count": len(finishes), "half": finishes[(len(finishes) - 1) // 2][1],
+            "last": finishes[-1][1], "lastName": finishes[-1][0]}
+
+
+def duration(seconds):
+    seconds = int(seconds)
+    if seconds < 60:
+        return f"{seconds}s"
+    if seconds < 3600:
+        return f"{seconds // 60}m{seconds % 60:02d}s"
+    return f"{seconds // 3600}h{seconds % 3600 // 60:02d}m"
+
+
+def describe_agents(summary, one, many):
+    if not summary:
+        return ""
+    return (f"{summary['count']} {one if summary['count'] == 1 else many}, half done by "
+            f"{duration(summary['half'])}, last ({summary['lastName']}) at {duration(summary['last'])}")
+
+
+def review_agents(ws, ctx, review_start, verify_start):
+    """When the reviewers and the verifiers of a workspace finished, after the start of their phase."""
+    reviewers = [ws / "findings" / f"{stem}.json" for stem in reviewer_files(ws, ctx)]
+    verifiers = sorted((ws / "verdicts").glob("*.json"))
+    return {
+        "review": agent_summary(agent_finishes(reviewers, review_start)),
+        "verify": agent_summary(agent_finishes(verifiers, verify_start)),
+    }
 
 
 # ---------------------------------------------------------------- resolve the target
@@ -400,37 +498,44 @@ def write_slice_patches(ws, slices, merge_base, head, root):
 
 # ---------------------------------------------------------------- commands
 
-def cmd_prepare(args):
-    root = repo_root()
-    pr = gh_pr(args.target, root)
-    owner = name = None
+def branch_label(branch):
+    return re.sub(r"[^A-Za-z0-9._-]+", "-", branch).strip("-") or "head"
+
+
+def resolve_target(target, base, root):
+    """What to review: the pull request TARGET names, fetched without touching the checkout,
+    or else the branch it names (None = the branch checked out here)."""
+    pr = gh_pr(target, root)
     if pr:
         m = PR_URL_RE.match(pr["url"])
         owner, name = m.group(2), m.group(3)
         remote = fetch_pr(pr, owner, name, root)
-        head, base_sha = pr["headRefOid"], pr["baseRefOid"]
-        label = f"pr-{pr['number']}"
-        base_label = f"{remote}/{pr['baseRefName']}"
-    else:
-        ref = args.target or "HEAD"
-        if not has_commit(ref, root):
-            ref = f"origin/{args.target}" if args.target and has_commit(f"origin/{args.target}", root) else None
-        if not ref:
-            raise ReviewError(f"'{args.target}' is neither a pull request nor a branch of this repository.")
-        head = git("rev-parse", ref + "^{commit}", cwd=root).strip()
-        base_label = resolve_base(args.base, root)
-        base_sha = git("rev-parse", base_label + "^{commit}", cwd=root).strip()
-        branch = args.target or git("rev-parse", "--abbrev-ref", "HEAD", cwd=root).strip()
-        label = "branch-" + (re.sub(r"[^A-Za-z0-9._-]+", "-", branch).strip("-") or "head")
+        return {"pr": pr, "owner": owner, "name": name, "head": pr["headRefOid"], "baseSha": pr["baseRefOid"],
+                "base": f"{remote}/{pr['baseRefName']}", "label": f"pr-{pr['number']}", "branch": None}
+    ref = target or "HEAD"
+    if not has_commit(ref, root):
+        ref = f"origin/{target}" if target and has_commit(f"origin/{target}", root) else None
+    if not ref:
+        raise ReviewError(f"'{target}' is neither a pull request nor a branch of this repository.")
+    base_label = resolve_base(base, root)
+    branch = branch_label(target or git("rev-parse", "--abbrev-ref", "HEAD", cwd=root).strip())
+    return {"pr": None, "owner": None, "name": None,
+            "head": git("rev-parse", ref + "^{commit}", cwd=root).strip(),
+            "baseSha": git("rev-parse", base_label + "^{commit}", cwd=root).strip(),
+            "base": base_label, "label": f"branch-{branch}", "branch": branch}
 
-    merge_base = git("merge-base", base_sha, head, cwd=root).strip()
+
+def build_workspace(root, ws, target, mode, commits_tip=None):
+    """Rebuild WS from nothing for TARGET: a worktree at its head, the slices and their
+    patches, and context.json. COMMITS_TIP is where the listed commits end (default: the head)."""
+    head, pr = target["head"], target["pr"]
+    merge_base = git("merge-base", target["baseSha"], head, cwd=root, ok=(0, 1)).strip()
     if not merge_base:
         raise ReviewError("The head and the base share no history.")
     files = changed_files(merge_base, head, root)
     if not files:
         raise ReviewError("There is nothing to review: the head adds no change over its base.")
 
-    ws = workspace_base(root) / label
     remove_workspace(ws, root)
     (ws / "findings").mkdir(parents=True)
     (ws / "verdicts").mkdir()
@@ -440,24 +545,23 @@ def cmd_prepare(args):
 
     slices = make_slices(files)
     write_slice_patches(ws, slices, merge_base, head, root)
-    log = git("log", "--reverse", "--format=%h %s", f"{merge_base}..{head}", cwd=root)
-    dirty = not args.target and not pr and bool(git("status", "--porcelain", cwd=root).strip())
+    log = git("log", "--reverse", "--format=%h %s", f"{merge_base}..{commits_tip or head}", cwd=root)
 
     context = {
-        "mode": "pull-request" if pr else "branch",
+        "mode": mode,
         "root": str(root),
         "workspace": str(ws),
         "worktree": str(ws / "code"),
-        "repo": {"owner": owner, "name": name or root.name},
+        "repo": {"owner": target["owner"], "name": target["name"] or root.name},
         "pr": None if not pr else {
             "number": pr["number"], "url": pr["url"], "title": pr["title"], "body": pr["body"] or "",
             "author": (pr.get("author") or {}).get("login"), "state": pr["state"], "isDraft": pr["isDraft"],
             "baseRef": pr["baseRefName"], "headRef": pr["headRefName"],
         },
-        "branch": None if pr else label.removeprefix("branch-"),
+        "branch": target["branch"],
         "linkedIssues": linked_issues(pr, root) if pr else [],
-        "base": base_label,
-        "baseSha": base_sha,
+        "base": target["base"],
+        "baseSha": target["baseSha"],
         "headSha": head,
         "mergeBase": merge_base,
         "commits": [l for l in log.splitlines() if l],
@@ -468,19 +572,13 @@ def cmd_prepare(args):
     }
     write_json(ws / "context.json", context)
     if pr:
-        write_json(ws / "existing-comments.json", existing_comments(pr, owner, name, root))
+        write_json(ws / "existing-comments.json", existing_comments(pr, target["owner"], target["name"], root))
+    return context
 
+
+def print_slices(ctx):
+    files, slices = ctx["files"], ctx["slices"]
     noise = [f for f in files if f["tag"]]
-    print(f"workspace  {ws}")
-    if pr:
-        state = " (draft)" if pr["isDraft"] else "" if pr["state"] == "OPEN" else f" ({pr['state'].lower()})"
-        print(f"pull request #{pr['number']}{state}  {pr['title']}  by {context['pr']['author']}")
-        print(f"             {pr['url']}")
-    else:
-        print(f"branch     {context['branch']} (no pull request: comments get no GitHub links)")
-    print(f"diff       {base_label} {merge_base[:10]} .. {head[:10]}  {len(context['commits'])} commits")
-    if dirty:
-        print("note       uncommitted changes in this checkout are not part of the review")
     print(f"files      {len(files)} changed, {len(noise)} set aside as "
           f"{', '.join(sorted({f['tag'] for f in noise})) or 'noise'}")
     print(f"slices     {len(slices)}  ->  {len(slices) * len(LENSES)} reviewers "
@@ -488,9 +586,33 @@ def cmd_prepare(args):
     for s in slices:
         print(f"  {s['id']}  {s['changedLines']:>6} lines  {len(s['files'])} files  "
               f"{s['files'][0]}{' …' if len(s['files']) > 1 else ''}")
-    applying = [r for r in context["ruleFiles"] if r["changedFilesInScope"]]
+    applying = [r for r in ctx["ruleFiles"] if r["changedFilesInScope"]]
     print(f"rules      {len(applying)} rule files apply" + (": " + ", ".join(r["path"] for r in applying[:8])
                                                          + (" …" if len(applying) > 8 else "") if applying else ""))
+
+
+def cmd_prepare(args):
+    started = now()
+    root = repo_root()
+    target = resolve_target(args.target, args.base, root)
+    pr = target["pr"]
+    ws = workspace_base(root) / target["label"]
+    context = build_workspace(root, ws, target, "pull-request" if pr else "branch")
+    mark(ws, "prepare", at=started)
+    mark(ws, "review")
+
+    print(f"workspace  {ws}")
+    if pr:
+        state = " (draft)" if pr["isDraft"] else "" if pr["state"] == "OPEN" else f" ({pr['state'].lower()})"
+        print(f"pull request #{pr['number']}{state}  {pr['title']}  by {context['pr']['author']}")
+        print(f"             {pr['url']}")
+    else:
+        print(f"branch     {context['branch']} (no pull request: comments get no GitHub links)")
+    print(f"diff       {context['base']} {context['mergeBase'][:10]} .. {target['head'][:10]}  "
+          f"{len(context['commits'])} commits")
+    if not args.target and not pr and git("status", "--porcelain", cwd=root).strip():
+        print("note       uncommitted changes in this checkout are not part of the review")
+    print_slices(context)
 
 
 def check_position(item, positions):
@@ -526,6 +648,7 @@ def reviewer_files(ws, ctx):
 
 def cmd_candidates(args):
     ws, ctx = load_workspace(args.workspace)
+    mark(ws, "group")
     positions = all_positions(ctx)
     expected = [f"{lens}-{s['id']}" for s in ctx["slices"] for lens in LENSES]
     found = sorted(p.stem for p in (ws / "findings").glob("*.json"))
@@ -688,6 +811,7 @@ def github_link(ctx, f):
 
 def cmd_build(args):
     ws, ctx = load_workspace(args.workspace)
+    mark(ws, "build")
     candidates = read_json(ws / "candidates.json", "candidates (run `candidates` first)")
     review = read_json(ws / "review.json", "review")
     positions = all_positions(ctx)
@@ -758,22 +882,44 @@ def cmd_build(args):
     out = out.replace("__REVIEW_TITLE__", html.escape(title), 1)
     out = out.replace("__REVIEW_DATA__", payload, 1)
     (ws / "review.html").write_text(out)
+    mark(ws, "publish")
     counts = {s: sum(1 for f in page_findings if f["severity"] == s) for s in SEVERITIES}
     print(f"Wrote {ws / 'review.html'}  ({counts['blocker']} blocker, {counts['major']} major; "
           f"{len(candidates)} candidates, {by_verdict['confirmed']} confirmed)")
+
+
+def cmd_phase(args):
+    ws, _ = load_workspace(args.workspace)
+    mark(ws, args.name)
+    print(f"{args.name} begins")
+
+
+def time_report(ws, ctx):
+    """One line per phase: how long it took, its share, and for agent phases when they finished."""
+    spans = phase_spans(load_marks(ws))
+    if not spans:
+        return []
+    total = sum(s["seconds"] for s in spans) or 1
+    agents = review_agents(ws, ctx, phase_start(spans, "review"),
+                           phase_start(spans, "verify") or phase_start(spans, "group"))
+    nouns = {"review": ("reviewer", "reviewers"), "verify": ("verifier", "verifiers")}
+    lines = [f"time       {duration(total)}"]
+    for s in spans:
+        about = describe_agents(agents.get(s["phase"]), *nouns[s["phase"]]) if s["phase"] in nouns else ""
+        lines.append(f"  {s['phase']:<9} {duration(s['seconds']):>7} {round(s['seconds'] * 100 / total):>4}%"
+                     + (f"   {about}" if about else ""))
+    return lines
 
 
 def cmd_cleanup(args):
     ws = Path(args.workspace).resolve()
     if ws.parent.name != ".peer-review":
         raise ReviewError(f"{ws} is not a peer-review workspace.")
-    root = repo_root()
-    code = ws / "code"
-    if code.exists():
-        git("worktree", "remove", "--force", str(code), cwd=root, ok=(0, 128))
-        shutil.rmtree(code, ignore_errors=True)
-    git("worktree", "prune", cwd=root, ok=(0, 128))
+    remove_worktree(ws, repo_root())
+    mark(ws, DONE)
     print(f"Removed the review worktree. The findings and the page stay in {ws}")
+    if (ws / "context.json").exists():
+        print("\n".join(time_report(ws, read_json(ws / "context.json", "workspace context"))))
 
 
 def main():
@@ -787,6 +933,10 @@ def main():
         p = sub.add_parser(name)
         p.add_argument("workspace")
         p.set_defaults(run=fn)
+    p = sub.add_parser("phase")
+    p.add_argument("workspace")
+    p.add_argument("name", choices=PHASES)
+    p.set_defaults(run=cmd_phase)
     args = parser.parse_args()
     try:
         args.run(args)
